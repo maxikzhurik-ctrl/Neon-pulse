@@ -7,6 +7,7 @@ const FILES = { '/': 'index.html', '/index.html': 'index.html', '/style.css': 's
 const MIME = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript' };
 
 const srv = http.createServer((q, r) => {
+  if (q.url === '/health') { r.writeHead(200); return r.end('ok'); }
   const f = FILES[q.url.split('?')[0]];
   if (!f) { r.writeHead(404); return r.end(); }
   fs.readFile(path.join(__dirname, 'public', f), (e, d) => {
@@ -14,10 +15,17 @@ const srv = http.createServer((q, r) => {
     r.writeHead(200, { 'Content-Type': MIME[path.extname(f)] + '; charset=utf-8' }); r.end(d);
   });
 });
-const wss = new WebSocketServer({ server: srv, maxPayload: 256 });
+const wss = new WebSocketServer({ server: srv, maxPayload: 10000 });
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 const rad = m => 4 * Math.sqrt(m);
+const BN = ['Nova', 'Zed', 'Kai', 'Mia', 'Rex', 'Lux', 'Ivy', 'Orb', 'Neo', 'Sol'];
+const PFX = 'data:image/jpeg;base64,';
+function okSkin(s) { // принимаем только маленький JPEG, префикс добавляем сами
+  if (typeof s !== 'string' || s.length > 9000 || !s.startsWith(PFX)) return null;
+  const b = s.slice(PFX.length); if (!/^[A-Za-z0-9+\/]+={0,2}$/.test(b)) return null;
+  const h = Buffer.from(b.slice(0, 8), 'base64'); return h[0] === 0xFF && h[1] === 0xD8 && h[2] === 0xFF ? s : null;
+}
 const players = new Map(); let food = [], nid = 1, t0 = Date.now();
 const zoneR = (now = Date.now()) => R0 - (R0 - R1) * Math.min(1, (now - t0) / 1000 / (ROUND * 0.8));
 const spawnPt = r => { const a = rnd(0, 6.283), d = Math.sqrt(Math.random()) * r; return [Math.cos(a) * d, Math.sin(a) * d]; };
@@ -25,9 +33,9 @@ const send = (ws, o) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(
 const addFood = (x, y, v) => { food.push({ x: Math.round(x), y: Math.round(y), v: Math.round(v * 10) / 10 }); if (food.length > FOOD + 300) food.shift(); };
 const refill = () => { while (food.length < FOOD) { const [x, y] = spawnPt(zoneR()); addFood(x, y, rnd(1, 2.5)); } };
 
-function mk(name, ws, bot) {
+function mk(name, ws, bot, sk) {
   const [x, y] = spawnPt(zoneR() * 0.8);
-  const p = { id: nid++, x, y, m: 20, a: rnd(0, 6.28), ds: 0, cd: 0, h: Math.random() * 360 | 0, n: name, ws, bot, k: 0, want: 0, ai: 0 };
+  const p = { id: nid++, x, y, m: 20, a: rnd(0, 6.28), ds: 0, cd: 0, h: Math.random() * 360 | 0, n: name || 'P' + nid, sk: sk || null, ws, bot, k: 0, want: 0, ai: 0 };
   players.set(p.id, p); return p;
 }
 function kill(v, k) {
@@ -53,11 +61,13 @@ function endRound() {
   t0 = Date.now(); food = []; refill();
   for (const p of players.values()) { const [x, y] = spawnPt(R1 * .8); Object.assign(p, { x, y, m: 20, ds: 0, k: 0 }); }
 }
+let lastT = Date.now();
 function tick() {
-  const now = Date.now(), dt = 1 / TICK;
+  const now = Date.now(), dt = Math.min(0.1, (now - lastT) / 1000); lastT = now;
+  if (!wss.clients.size) { t0 = now; return; }   // пустой сервер не считаем
   if ((now - t0) / 1000 > ROUND) endRound();
   const Z = zoneR(now);
-  while (players.size < BOTS) mk('bot' + (nid % 100), null, true);
+  while (players.size < BOTS) mk(BN[nid % BN.length], null, true);
   for (const p of players.values()) {
     if (p.bot) ai(p);
     if (p.want && now >= p.cd && p.m > 14) { p.ds = now + 300; p.cd = now + 1200; p.m *= 0.94; }
@@ -84,25 +94,37 @@ function tick() {
 function snap() {
   const now = Date.now(), tl = Math.max(0, ROUND - (now - t0) / 1000) | 0, Z = zoneR(now) | 0;
   const all = [...players.values()].sort((a, b) => b.m - a.m);
-  const lb = all.slice(0, 5).map(p => [p.id, p.h, p.m | 0]);
-  for (const p of all) { if (p.bot) continue;
-    const ps = [], fs = [];
-    for (const q of all) if (Math.abs(q.x - p.x) < 1000 && Math.abs(q.y - p.y) < 1000)
-      ps.push([q.id, +q.x.toFixed(1), +q.y.toFixed(1), +q.m.toFixed(1), q.h, now < q.ds ? 1 : 0, q.n]);
+  const lb = all.slice(0, 5).map(p => [p.id, p.h, p.m | 0, p.n]);
+  for (const p of all) { if (p.bot || !p.ws || p.ws.readyState !== 1 || p.ws.bufferedAmount > 200000) continue; // не душим медленных клиентов
+    const ps = [], fs = [], sk = {}, need = new Set(lb.map(r => r[0]));
+    for (const q of all) if (Math.abs(q.x - p.x) < 1000 && Math.abs(q.y - p.y) < 1000) {
+      ps.push([q.id, +q.x.toFixed(1), +q.y.toFixed(1), +q.m.toFixed(1), q.h, now < q.ds ? 1 : 0, q.n]); need.add(q.id); }
     for (const f of food) if (Math.abs(f.x - p.x) < 800 && Math.abs(f.y - p.y) < 800) fs.push([f.x, f.y, f.v]);
-    send(p.ws, { t: 's', id: p.id, p: ps, f: fs, lb, z: Z, tl, cd: Math.max(0, p.cd - now), k: p.k, rk: all.indexOf(p) + 1 });
+    for (const id of need) { const q = players.get(id); if (q && q.sk && !p.ws.known.has(id)) { sk[id] = q.sk; p.ws.known.add(id); } }
+    send(p.ws, { t: 's', id: p.id, p: ps, f: fs, lb, sk, z: Z, tl, cd: Math.max(0, p.cd - now), k: p.k, rk: all.indexOf(p) + 1 });
   }
 }
 wss.on('connection', ws => {
   if (wss.clients.size > MAXP) return ws.close();
-  let c = 0; const iv = setInterval(() => c = 0, 1000); ws.p = null;
+  let c = 0; const iv = setInterval(() => c = 0, 1000);
+  ws.p = null; ws.known = new Set(); ws.isAlive = true; ws.on('pong', () => ws.isAlive = true);
+  ws.on('error', () => {});
   ws.on('message', d => {
     if (++c > 80) return ws.terminate();                // анти-флуд
     let m; try { m = JSON.parse(d); } catch { return; }
-    if (m.t === 'j' && !ws.p) { ws.p = mk(String(m.n || '').replace(/[^\p{L}\p{N} _-]/gu, '').slice(0, 12), ws, 0); send(ws, { t: 'w', R: R0 }); }
-    else if (m.t === 'i' && ws.p) { if (Number.isFinite(m.a)) ws.p.a = m.a; if (m.d) ws.p.want = 1; }
+    if (!m || typeof m !== 'object') return;
+    if (m.t === 'j' && !ws.p) {
+      const name = String(m.n || '').replace(/[^\p{L}\p{N} _-]/gu, '').trim().slice(0, 12);
+      ws.p = mk(name, ws, 0, okSkin(m.s)); send(ws, { t: 'w', R: R0 });
+    } else if (m.t === 'i' && ws.p) { if (Number.isFinite(m.a)) ws.p.a = m.a; if (m.d) ws.p.want = 1; }
   });
   ws.on('close', () => { clearInterval(iv); if (ws.p) players.delete(ws.p.id); });
 });
-refill(); setInterval(tick, 1000 / TICK); setInterval(snap, 50);
+// heartbeat: убираем «мёртвые» соединения и не даём прокси усыпить сокет
+setInterval(() => wss.clients.forEach(w => { if (!w.isAlive) return w.terminate(); w.isAlive = false; w.ping(); }), 15000);
+// ошибка в одном тике не должна ронять сервер
+const safe = f => () => { try { f(); } catch (e) { console.error(e); } };
+process.on('uncaughtException', e => console.error(e));
+process.on('unhandledRejection', e => console.error(e));
+refill(); setInterval(safe(tick), 1000 / TICK); setInterval(safe(snap), 50);
 srv.listen(PORT, () => console.log('Neon Pulse on :' + PORT));

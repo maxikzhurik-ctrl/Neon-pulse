@@ -18,13 +18,14 @@ const sfx = { eat: () => beep(500 + Math.random() * 300, .08, 'sine', .04), dash
   kill: () => { beep(200, .3, 'square', .08, 400); beep(600, .2, 'sine', .08, 300); }, die: () => beep(300, .7, 'sawtooth', .1, -250) };
 
 // ---------- Сеть ----------
+const skins = {}; let skin = localStorage.ps || '';
 let ws, myId = -1, snaps = [], food = [], R0 = 1800, zone = 1800, alive = false, shake = 0, parts = [], lastM = 20, last = {};
 function connect(cb) {
   ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
   ws.onopen = cb;
-  ws.onclose = () => { alive = false; show('menu'); };
+  ws.onclose = () => { alive = false; snaps = []; show('menu'); };
   ws.onmessage = e => {
-    const m = JSON.parse(e.data);
+    let m; try { m = JSON.parse(e.data); } catch { return; }
     if (m.t === 'w') { R0 = m.R; alive = true; snaps = []; }
     else if (m.t === 's') onSnap(m);
     else if (m.t === 'k') { sfx.kill(); shake = 14; burst(m.x, m.y, 30, 60); }
@@ -36,11 +37,19 @@ function onSnap(m) {
   const pm = new Map(m.p.map(p => [p[0], p])); myId = m.id;
   snaps.push({ t: performance.now(), p: m.p, pm }); if (snaps.length > 20) snaps.shift();
   food = m.f; zone = m.z;
+  if (m.sk) for (const id in m.sk) { const im = new Image(); im.src = m.sk[id]; skins[id] = im; }
   const me = pm.get(myId); if (me) { if (me[3] > lastM + .4) sfx.eat(); lastM = me[3]; last = { m: me[3], k: m.k, rk: m.rk }; }
   $('tl').textContent = m.tl; $('mv').textContent = me ? me[3] | 0 : 0; $('kv').textContent = m.k; $('rv').textContent = m.rk;
   $('dash').style.setProperty('--p', 100 - Math.min(100, m.cd / 12));
   const mx = Math.max(1, m.lb[0][2]);
-  $('lb').innerHTML = m.lb.map(r => `<div class="${r[0] === myId ? 'me' : ''}"><i style="background:hsl(${r[1]},90%,55%)"></i><b style="width:${r[2] / mx * 60}px;background:hsl(${r[1]},90%,55%)"></b>${r[2]}</div>`).join('');
+  const L = $('lb'); L.textContent = '';
+  for (const r of m.lb) {
+    const d = document.createElement('div'), i = document.createElement('i'), n = document.createElement('span'), v = document.createElement('b');
+    if (r[0] === myId) d.className = 'me';
+    d.style.setProperty('--c', `hsla(${r[1]},90%,55%,.4)`); d.style.setProperty('--w', (r[2] / mx * 100) + '%');
+    i.style.background = `hsl(${r[1]},90%,55%)`; const sk = skins[r[0]]; if (sk) i.style.background = `url(${sk.src}) center/cover`;
+    n.textContent = r[3]; v.textContent = r[2]; d.append(i, n, v); L.append(d);
+  }
 }
 // Интерполяция: рисуем мир на 100 мс «в прошлом»
 function interp(rt) {
@@ -62,7 +71,22 @@ setInterval(() => { if (alive && ws.readyState === 1) { ws.send(JSON.stringify({
 
 // ---------- UI ----------
 function show(id) { $('menu').classList.add('hide'); $('dead').classList.add('hide'); $('hud').classList.add('hide'); if (id) $(id).classList.remove('hide'); if (!id) $('hud').classList.remove('hide'); }
-function play() { ac(); localStorage.pn = $('name').value; show(null); const go = () => ws.send(JSON.stringify({ t: 'j', n: $('name').value })); (ws && ws.readyState === 1) ? go() : connect(go); }
+function play() {
+  ac(); localStorage.pn = $('name').value; show(null);
+  const go = () => ws.send(JSON.stringify({ t: 'j', n: $('name').value, s: skin || undefined }));
+  if (ws && ws.readyState === 1) go(); else if (ws && ws.readyState === 0) ws.addEventListener('open', go, { once: true }); else connect(go);
+}
+// ---------- Свой скин: центр-кроп до 64×64 JPEG (~3 КБ) ----------
+const pg = $('prev').getContext('2d');
+function drawPrev() { pg.clearRect(0, 0, 64, 64); $('skinx').classList.toggle('hide', !skin); if (!skin) return; const im = new Image(); im.onload = () => { pg.save(); pg.beginPath(); pg.arc(32, 32, 32, 0, 6.283); pg.clip(); pg.drawImage(im, 0, 0, 64, 64); pg.restore(); }; im.src = skin; }
+$('file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; const im = new Image(), u = URL.createObjectURL(f);
+  im.onload = () => { const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'), s = Math.min(im.width, im.height);
+    x.fillStyle = '#000'; x.fillRect(0, 0, 64, 64); x.drawImage(im, (im.width - s) / 2, (im.height - s) / 2, s, s, 0, 0, 64, 64);
+    skin = c.toDataURL('image/jpeg', .7); try { localStorage.ps = skin; } catch {} URL.revokeObjectURL(u); drawPrev(); };
+  im.onerror = () => URL.revokeObjectURL(u); im.src = u; };
+$('skinx').onclick = () => { skin = ''; localStorage.removeItem('ps'); drawPrev(); };
+drawPrev();
+
 $('name').value = localStorage.pn || ''; $('play').onclick = $('again').onclick = play;
 $('name').addEventListener('keydown', e => e.key === 'Enter' && play());
 
@@ -102,7 +126,9 @@ function frame(now) {
     const r = 4 * Math.sqrt(p[3]), c = `hsl(${p[4]},90%,55%)`;
     if (p[5]) { g.fillStyle = `hsla(${p[4]},100%,60%,.25)`; g.beginPath(); g.arc(p[1], p[2], r * 1.5, 0, 6.283); g.fill(); if (Math.random() < .6) parts.push({ x: p[1], y: p[2], vx: 0, vy: 0, l: .5, h: p[4] }); }
     g.shadowColor = c; g.shadowBlur = 25; g.fillStyle = c; g.beginPath(); g.arc(p[1], p[2], r, 0, 6.283); g.fill(); g.shadowBlur = 0;
-    g.fillStyle = '#0006'; g.beginPath(); g.arc(p[1], p[2], r * .7, 0, 6.283); g.fill();
+    const sk = skins[p[0]];
+    if (sk && sk.complete && sk.naturalWidth) { g.save(); g.beginPath(); g.arc(p[1], p[2], r, 0, 6.283); g.clip(); g.drawImage(sk, p[1] - r, p[2] - r, r * 2, r * 2); g.restore(); }
+    else { g.fillStyle = '#0006'; g.beginPath(); g.arc(p[1], p[2], r * .7, 0, 6.283); g.fill(); }
     if (p[0] === myId) { g.strokeStyle = '#fff'; g.lineWidth = 3; g.beginPath(); g.arc(p[1], p[2], r + 5, 0, 6.283); g.stroke(); }
     if (p[6]) { g.fillStyle = '#fffc'; g.font = '14px system-ui'; g.textAlign = 'center'; g.fillText(p[6], p[1], p[2] - r - 8); }
   }
