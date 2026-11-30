@@ -5,14 +5,39 @@ const rs = () => { dpr = Math.min(devicePixelRatio || 1, 2); W = cv.width = inne
 addEventListener('resize', rs); rs();
 
 // ---------- Звук (Web Audio, без файлов) ----------
-let AC;
-const ac = () => { AC = AC || new (window.AudioContext || window.webkitAudioContext)(); if (AC.state === 'suspended') AC.resume(); };
+let AC, OUT, MUS, muted = localStorage.pmu === '1';
+const ac = () => {
+  if (!AC) { AC = new (window.AudioContext || window.webkitAudioContext)(); OUT = AC.createGain(); OUT.gain.value = muted ? 0 : 1; OUT.connect(AC.destination); MUS = AC.createGain(); MUS.gain.value = .5; MUS.connect(OUT); startMusic(); }
+  if (AC.state === 'suspended') AC.resume();
+};
+document.addEventListener('visibilitychange', () => { if (AC) document.hidden ? AC.suspend() : AC.resume(); });
+$('mute').textContent = muted ? '🔇' : '🔊';
+$('mute').onclick = () => { ac(); muted = !muted; localStorage.pmu = muted ? '1' : '0'; OUT.gain.value = muted ? 0 : 1; $('mute').textContent = muted ? '🔇' : '🔊'; };
+// ---------- Фоновая музыка: процедурный синтвейв (секвенсор на Web Audio) ----------
+const SCALE = [220, 261.63, 293.66, 329.63, 392, 440, 523.25], ARP = [0, 2, 4, 2, 5, 4, 2, 1], BAR = [0, 0, 5, 3];
+let mnext = 0, mstep = 0, noiseBuf;
+function note(f, t, d, type, v) { const o = AC.createOscillator(), a = AC.createGain(); o.type = type; o.frequency.value = f; a.gain.setValueAtTime(.0001, t); a.gain.exponentialRampToValueAtTime(v, t + .01); a.gain.exponentialRampToValueAtTime(.0001, t + d); o.connect(a); a.connect(MUS); o.start(t); o.stop(t + d + .02); }
+function kick(t) { const o = AC.createOscillator(), a = AC.createGain(); o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(40, t + .15); a.gain.setValueAtTime(.5, t); a.gain.exponentialRampToValueAtTime(.001, t + .2); o.connect(a); a.connect(MUS); o.start(t); o.stop(t + .22); }
+function hat(t) { const s = AC.createBufferSource(), a = AC.createGain(), h = AC.createBiquadFilter(); s.buffer = noiseBuf; h.type = 'highpass'; h.frequency.value = 7000; a.gain.setValueAtTime(.08, t); a.gain.exponentialRampToValueAtTime(.001, t + .05); s.connect(h); h.connect(a); a.connect(MUS); s.start(t); s.stop(t + .06); }
+function sched(i, t) {
+  const B = mode === 'b', s = i % 16, bar = BAR[(i / 16 | 0) % 4], k = Math.pow(2, bar / 12);
+  if (s % 4 === 0 || (B && s % 8 === 6)) kick(t);
+  if (s % 2) hat(t);
+  if (s % 2 === 0) note(55 * k * (B && s % 8 === 4 ? 1.06 : 1), t, .22, B ? 'sawtooth' : 'square', .07);
+  note(SCALE[ARP[s % 8]] * k * (B ? .5 : 1), t, .13, B ? 'square' : 'triangle', B ? .035 : .06);
+  if (s === 0 && (i / 16 | 0) % 2 === 0) for (const m of [1, 1.2, 1.5]) note(110 * k * m, t, 3.2, 'sine', .03);
+}
+function startMusic() {
+  noiseBuf = AC.createBuffer(1, AC.sampleRate * .1, AC.sampleRate); const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  mnext = AC.currentTime + .1;
+  setInterval(() => { if (AC.state !== 'running') { mnext = Math.max(mnext, AC.currentTime); return; } while (mnext < AC.currentTime + .25) { sched(mstep++, mnext); mnext += 60 / (mode === 'b' ? 132 : 110) / 4; } }, 60);
+}
 function beep(f, d, type = 'sine', v = .08, sl = 0) {
   if (!AC) return; const o = AC.createOscillator(), a = AC.createGain(), t = AC.currentTime;
   o.type = type; o.frequency.setValueAtTime(f, t);
   if (sl) o.frequency.exponentialRampToValueAtTime(Math.max(30, f + sl), t + d);
   a.gain.setValueAtTime(v, t); a.gain.exponentialRampToValueAtTime(.001, t + d);
-  o.connect(a); a.connect(AC.destination); o.start(t); o.stop(t + d);
+  o.connect(a); a.connect(OUT); o.start(t); o.stop(t + d);
 }
 const sfx = { eat: () => beep(500 + Math.random() * 300, .08, 'sine', .04), dash: () => beep(300, .25, 'sawtooth', .05, 600),
   kill: () => { beep(200, .3, 'square', .08, 400); beep(600, .2, 'sine', .08, 300); }, die: () => beep(300, .7, 'sawtooth', .1, -250) };
@@ -20,7 +45,8 @@ const sfx = { eat: () => beep(500 + Math.random() * 300, .08, 'sine', .04), dash
 // Реплики босса (нарезаны из загруженного mp4), громкость зависит от расстояния
 const bsnd = []; let bossLoaded = 0;
 async function loadBoss() { if (bossLoaded || !AC) return; bossLoaded = 1; for (let i = 1; i <= 11; i++) { try { const r = await fetch('a/s' + i + '.mp3'); bsnd[i] = await AC.decodeAudioData(await r.arrayBuffer()); } catch {} } }
-function bossSay(i, d) { const b = bsnd[i]; if (!b || !AC) return; const s = AC.createBufferSource(), v = AC.createGain(); s.buffer = b; v.gain.value = Math.max(.12, Math.min(1, 1.1 - d / 1500)); s.connect(v); v.connect(AC.destination); s.start(); }
+function bossSay(i, d) { if (!AC || muted) return; const b = bsnd[i];
+  if (!b) { try { const a = new Audio('a/s' + i + '.mp3'); a.volume = Math.max(.12, Math.min(1, 1.1 - d / 1500)); a.play().catch(() => {}); } catch {} return; } const s = AC.createBufferSource(), v = AC.createGain(); s.buffer = b; v.gain.value = Math.max(.12, Math.min(1, 1.1 - d / 1500)); s.connect(v); v.connect(OUT); s.start(); }
 
 // ---------- Сеть ----------
 let mode = localStorage.pm === 'b' ? 'b' : 'f', bossI = null;
@@ -135,6 +161,7 @@ function frame(now) {
     if (wu) { g.strokeStyle = `rgba(255,40,60,${.4 + .4 * Math.sin(now / 50)})`; g.lineWidth = 8; g.beginPath(); g.arc(bx, by, R + 40 + (now % 400) / 8, 0, 6.283); g.stroke(); }
     g.shadowColor = ch ? '#fff' : '#f24'; g.shadowBlur = 50; g.fillStyle = '#000'; g.beginPath(); g.arc(bx, by, R, 0, 6.283); g.fill(); g.shadowBlur = 0;
     const v = $('bv'); if (v.readyState >= 2) { g.save(); g.beginPath(); g.arc(bx, by, R, 0, 6.283); g.clip(); g.drawImage(v, bx - R, by - R, R * 2, R * 2); g.restore(); }
+    if (sy) { g.font = '44px system-ui'; g.textAlign = 'center'; g.fillText('💬', bx + R * .75, by - R * .85); }
     g.strokeStyle = sy ? '#fff' : '#f24'; g.lineWidth = 6; g.beginPath(); g.arc(bx, by, R, 0, 6.283); g.stroke(); }
   // игроки (мелкие сначала)
   ps.sort((a, b) => a[3] - b[3]);
