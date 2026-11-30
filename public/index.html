@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Neon Pulse</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud" class="hide">
+  <div id="lb"></div>
+  <div id="tm">⏱ <b id="tl">0</b></div>
+  <div id="ms">⚖ <b id="mv">0</b> &nbsp; ⚔ <b id="kv">0</b> &nbsp; 🏆 <b id="rv">0</b></div>
+  <button id="dash">⚡</button>
+</div>
+<div id="banner" class="hide">👑</div>
+<div id="menu" class="ov">
+  <h1>◉ PULSE</h1>
+  <input id="name" maxlength="12" placeholder="👤" autocomplete="off">
+  <button id="play" class="big">▶</button>
+  <p class="ic">🖱 ➜ &nbsp; ␣ ⚡ &nbsp; 👆 ➜</p>
+</div>
+<div id="dead" class="ov hide"><h1>💀</h1><p id="ds"></p><button id="again" class="big">▶</button></div>
+<script src="game.js"></script>
+</body></html>

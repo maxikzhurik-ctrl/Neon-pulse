@@ -1,0 +1,112 @@
+(() => {
+const $ = id => document.getElementById(id), cv = $('c'), g = cv.getContext('2d');
+let W, H, dpr;
+const rs = () => { dpr = Math.min(devicePixelRatio || 1, 2); W = cv.width = innerWidth * dpr; H = cv.height = innerHeight * dpr; };
+addEventListener('resize', rs); rs();
+
+// ---------- Звук (Web Audio, без файлов) ----------
+let AC;
+const ac = () => { AC = AC || new (window.AudioContext || window.webkitAudioContext)(); if (AC.state === 'suspended') AC.resume(); };
+function beep(f, d, type = 'sine', v = .08, sl = 0) {
+  if (!AC) return; const o = AC.createOscillator(), a = AC.createGain(), t = AC.currentTime;
+  o.type = type; o.frequency.setValueAtTime(f, t);
+  if (sl) o.frequency.exponentialRampToValueAtTime(Math.max(30, f + sl), t + d);
+  a.gain.setValueAtTime(v, t); a.gain.exponentialRampToValueAtTime(.001, t + d);
+  o.connect(a); a.connect(AC.destination); o.start(t); o.stop(t + d);
+}
+const sfx = { eat: () => beep(500 + Math.random() * 300, .08, 'sine', .04), dash: () => beep(300, .25, 'sawtooth', .05, 600),
+  kill: () => { beep(200, .3, 'square', .08, 400); beep(600, .2, 'sine', .08, 300); }, die: () => beep(300, .7, 'sawtooth', .1, -250) };
+
+// ---------- Сеть ----------
+let ws, myId = -1, snaps = [], food = [], R0 = 1800, zone = 1800, alive = false, shake = 0, parts = [], lastM = 20, last = {};
+function connect(cb) {
+  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
+  ws.onopen = cb;
+  ws.onclose = () => { alive = false; show('menu'); };
+  ws.onmessage = e => {
+    const m = JSON.parse(e.data);
+    if (m.t === 'w') { R0 = m.R; alive = true; snaps = []; }
+    else if (m.t === 's') onSnap(m);
+    else if (m.t === 'k') { sfx.kill(); shake = 14; burst(m.x, m.y, 30, 60); }
+    else if (m.t === 'd') { alive = false; sfx.die(); shake = 25; burst(m.x, m.y, 40, 0); $('ds').textContent = `⚖ ${last.m | 0}   ⚔ ${last.k}   🏆 ${last.rk}`; setTimeout(() => show('dead'), 700); }
+    else if (m.t === 'r') { $('banner').style.color = `hsl(${m.w},90%,60%)`; $('banner').classList.remove('hide'); setTimeout(() => $('banner').classList.add('hide'), 3000); }
+  };
+}
+function onSnap(m) {
+  const pm = new Map(m.p.map(p => [p[0], p])); myId = m.id;
+  snaps.push({ t: performance.now(), p: m.p, pm }); if (snaps.length > 20) snaps.shift();
+  food = m.f; zone = m.z;
+  const me = pm.get(myId); if (me) { if (me[3] > lastM + .4) sfx.eat(); lastM = me[3]; last = { m: me[3], k: m.k, rk: m.rk }; }
+  $('tl').textContent = m.tl; $('mv').textContent = me ? me[3] | 0 : 0; $('kv').textContent = m.k; $('rv').textContent = m.rk;
+  $('dash').style.setProperty('--p', 100 - Math.min(100, m.cd / 12));
+  const mx = Math.max(1, m.lb[0][2]);
+  $('lb').innerHTML = m.lb.map(r => `<div class="${r[0] === myId ? 'me' : ''}"><i style="background:hsl(${r[1]},90%,55%)"></i><b style="width:${r[2] / mx * 60}px;background:hsl(${r[1]},90%,55%)"></b>${r[2]}</div>`).join('');
+}
+// Интерполяция: рисуем мир на 100 мс «в прошлом»
+function interp(rt) {
+  while (snaps.length > 2 && snaps[1].t <= rt) snaps.shift();
+  const a = snaps[0], b = snaps[1]; if (!a) return []; if (!b) return a.p;
+  const k = Math.max(0, Math.min(1.2, (rt - a.t) / (b.t - a.t)));
+  return b.p.map(q => { const o = a.pm.get(q[0]); return o ? [q[0], o[1] + (q[1] - o[1]) * k, o[2] + (q[2] - o[2]) * k, o[3] + (q[3] - o[3]) * k, q[4], q[5], q[6]] : q; });
+}
+
+// ---------- Управление (мышь / тач) ----------
+let ang = 0, dashReq = 0, tOrigin = null;
+const setAng = (x, y, ox, oy) => { if (Math.hypot(x - ox, y - oy) > 8) ang = Math.atan2(y - oy, x - ox); };
+cv.addEventListener('pointermove', e => { if (e.pointerType === 'touch') { if (tOrigin) setAng(e.clientX, e.clientY, tOrigin[0], tOrigin[1]); } else setAng(e.clientX, e.clientY, innerWidth / 2, innerHeight / 2); });
+cv.addEventListener('pointerdown', e => { ac(); if (e.pointerType === 'touch') { tOrigin = [e.clientX, e.clientY]; } else dashReq = 1; });
+cv.addEventListener('pointerup', () => tOrigin = null);
+addEventListener('keydown', e => { if (e.code === 'Space') { e.preventDefault(); dashReq = 1; } });
+$('dash').addEventListener('pointerdown', e => { e.stopPropagation(); dashReq = 1; });
+setInterval(() => { if (alive && ws.readyState === 1) { ws.send(JSON.stringify({ t: 'i', a: +ang.toFixed(3), d: dashReq })); if (dashReq) sfx.dash(); dashReq = 0; } }, 33);
+
+// ---------- UI ----------
+function show(id) { $('menu').classList.add('hide'); $('dead').classList.add('hide'); $('hud').classList.add('hide'); if (id) $(id).classList.remove('hide'); if (!id) $('hud').classList.remove('hide'); }
+function play() { ac(); localStorage.pn = $('name').value; show(null); const go = () => ws.send(JSON.stringify({ t: 'j', n: $('name').value })); (ws && ws.readyState === 1) ? go() : connect(go); }
+$('name').value = localStorage.pn || ''; $('play').onclick = $('again').onclick = play;
+$('name').addEventListener('keydown', e => e.key === 'Enter' && play());
+
+// ---------- Частицы ----------
+function burst(x, y, n, h) { for (let i = 0; i < n; i++) { const a = Math.random() * 6.28, s = 80 + Math.random() * 300; parts.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, l: 1, h: h || Math.random() * 360 }); } }
+
+// ---------- Рендер ----------
+let cx = 0, cy = 0, cz = 1, prev = performance.now();
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(.05, (now - prev) / 1000); prev = now;
+  g.fillStyle = '#07070f'; g.fillRect(0, 0, W, H);
+  const ps = interp(now - 100), me = ps.find(p => p[0] === myId);
+  if (me) { cx += (me[1] - cx) * Math.min(1, dt * 10); cy += (me[2] - cy) * Math.min(1, dt * 10); cz += ((1 / (1 + Math.sqrt(me[3]) * .03)) - cz) * Math.min(1, dt * 3); }
+  const z = Math.max(.3, cz) * dpr;
+  shake *= Math.pow(.001, dt);
+  g.save(); g.translate(W / 2 + (Math.random() - .5) * shake * dpr, H / 2 + (Math.random() - .5) * shake * dpr); g.scale(z, z); g.translate(-cx, -cy);
+  // сетка
+  const vw = W / z / 2 + 100, vh = H / z / 2 + 100; g.strokeStyle = '#ffffff0d'; g.lineWidth = 1 / z; g.beginPath();
+  for (let x = Math.floor((cx - vw) / 100) * 100; x < cx + vw; x += 100) { g.moveTo(x, cy - vh); g.lineTo(x, cy + vh); }
+  for (let y = Math.floor((cy - vh) / 100) * 100; y < cy + vh; y += 100) { g.moveTo(cx - vw, y); g.lineTo(cx + vw, y); }
+  g.stroke();
+  // опасная зона (красная вне круга) + границы
+  g.fillStyle = 'rgba(255,30,60,.16)'; g.beginPath(); g.rect(cx - vw - 2000, cy - vh - 2000, vw * 2 + 4000, vh * 2 + 4000); g.arc(0, 0, zone, 0, 6.283, true); g.fill('evenodd');
+  g.strokeStyle = '#f36'; g.lineWidth = 4; g.beginPath(); g.arc(0, 0, zone, 0, 6.283); g.stroke();
+  g.strokeStyle = '#fff3'; g.beginPath(); g.arc(0, 0, R0, 0, 6.283); g.stroke();
+  // еда
+  g.globalCompositeOperation = 'lighter';
+  for (const f of food) { g.fillStyle = `hsl(${(f[0] * 7 + f[1] * 3) % 360},100%,60%)`; g.beginPath(); g.arc(f[0], f[1], 3 + f[2] * 1.5, 0, 6.283); g.fill(); }
+  g.globalCompositeOperation = 'source-over';
+  // частицы
+  for (let i = parts.length - 1; i >= 0; i--) { const p = parts[i]; p.x += p.vx * dt; p.y += p.vy * dt; p.l -= dt * 1.5; if (p.l <= 0) { parts.splice(i, 1); continue; }
+    g.fillStyle = `hsla(${p.h},100%,60%,${p.l})`; g.beginPath(); g.arc(p.x, p.y, 4 * p.l, 0, 6.283); g.fill(); }
+  // игроки (мелкие сначала)
+  ps.sort((a, b) => a[3] - b[3]);
+  for (const p of ps) {
+    const r = 4 * Math.sqrt(p[3]), c = `hsl(${p[4]},90%,55%)`;
+    if (p[5]) { g.fillStyle = `hsla(${p[4]},100%,60%,.25)`; g.beginPath(); g.arc(p[1], p[2], r * 1.5, 0, 6.283); g.fill(); if (Math.random() < .6) parts.push({ x: p[1], y: p[2], vx: 0, vy: 0, l: .5, h: p[4] }); }
+    g.shadowColor = c; g.shadowBlur = 25; g.fillStyle = c; g.beginPath(); g.arc(p[1], p[2], r, 0, 6.283); g.fill(); g.shadowBlur = 0;
+    g.fillStyle = '#0006'; g.beginPath(); g.arc(p[1], p[2], r * .7, 0, 6.283); g.fill();
+    if (p[0] === myId) { g.strokeStyle = '#fff'; g.lineWidth = 3; g.beginPath(); g.arc(p[1], p[2], r + 5, 0, 6.283); g.stroke(); }
+    if (p[6]) { g.fillStyle = '#fffc'; g.font = '14px system-ui'; g.textAlign = 'center'; g.fillText(p[6], p[1], p[2] - r - 8); }
+  }
+  g.restore();
+}
+requestAnimationFrame(frame);
+})();
