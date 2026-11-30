@@ -27,3 +27,10 @@ background:conic-gradient(#0000 calc(var(--p,0)*1%),#ff03 0);box-shadow:0 0 20px
 #skinbtn canvas{position:absolute;inset:0;border-radius:50%}
 #skinbtn:hover{border-color:#0ff}
 #skinx{background:#0008;border:1px solid #fff4;color:#fff;border-radius:50%;width:32px;height:32px;cursor:pointer}
+.modes{display:flex;gap:24px;align-items:center}
+.big.boss{background:radial-gradient(#f46,#702);box-shadow:0 0 40px #f24a}
+.big.sm{width:80px;height:80px;font-size:32px;animation:none;background:#fff2;box-shadow:none}
+#bv{position:fixed;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none}
+#bb{position:fixed;top:46px;left:50%;transform:translateX(-50%);width:min(60vw,360px);display:flex;align-items:center;gap:8px;font-size:20px}
+#bb div{flex:1;height:12px;border-radius:6px;background:#fff2;overflow:hidden}
+#bf{display:block;height:100%;width:100%;background:linear-gradient(90deg,#f24,#fa0);transition:width .2s}

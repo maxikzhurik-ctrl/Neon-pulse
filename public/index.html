@@ -4,10 +4,12 @@
 <title>Neon Pulse</title><link rel="stylesheet" href="style.css"></head>
 <body>
 <canvas id="c"></canvas>
+<video id="bv" src="a/boss.mp4" muted loop playsinline preload="auto"></video>
 <div id="hud" class="hide">
   <div id="lb"></div>
   <div id="tm">⏱ <b id="tl">0</b></div>
   <div id="ms">⚖ <b id="mv">0</b> &nbsp; ⚔ <b id="kv">0</b> &nbsp; 🏆 <b id="rv">0</b></div>
+  <div id="bb" class="hide"><span>💀</span><div><b id="bf"></b></div></div>
   <button id="dash">⚡</button>
 </div>
 <div id="banner" class="hide">👑</div>
@@ -15,9 +17,9 @@
   <h1>◉ PULSE</h1>
   <input id="name" maxlength="12" placeholder="👤" autocomplete="off">
   <div id="skinrow"><label for="file" id="skinbtn"><canvas id="prev" width="64" height="64"></canvas><span>🖼</span></label><button id="skinx" class="hide">✖</button><input type="file" id="file" accept="image/*" hidden></div>
-  <button id="play" class="big">▶</button>
+  <div class="modes"><button id="playf" class="big">👥</button><button id="playb" class="big boss">👹</button></div>
   <p class="ic">🖱 ➜ &nbsp; ␣ ⚡ &nbsp; 👆 ➜</p>
 </div>
-<div id="dead" class="ov hide"><h1>💀</h1><p id="ds"></p><button id="again" class="big">▶</button></div>
+<div id="dead" class="ov hide"><h1>💀</h1><p id="ds"></p><div class="modes"><button id="again" class="big">▶</button><button id="back" class="big sm">☰</button></div></div>
 <script src="game.js"></script>
 </body></html>

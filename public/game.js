@@ -17,7 +17,13 @@ function beep(f, d, type = 'sine', v = .08, sl = 0) {
 const sfx = { eat: () => beep(500 + Math.random() * 300, .08, 'sine', .04), dash: () => beep(300, .25, 'sawtooth', .05, 600),
   kill: () => { beep(200, .3, 'square', .08, 400); beep(600, .2, 'sine', .08, 300); }, die: () => beep(300, .7, 'sawtooth', .1, -250) };
 
+// Реплики босса (нарезаны из загруженного mp4), громкость зависит от расстояния
+const bsnd = []; let bossLoaded = 0;
+async function loadBoss() { if (bossLoaded || !AC) return; bossLoaded = 1; for (let i = 1; i <= 11; i++) { try { const r = await fetch('a/s' + i + '.mp3'); bsnd[i] = await AC.decodeAudioData(await r.arrayBuffer()); } catch {} } }
+function bossSay(i, d) { const b = bsnd[i]; if (!b || !AC) return; const s = AC.createBufferSource(), v = AC.createGain(); s.buffer = b; v.gain.value = Math.max(.12, Math.min(1, 1.1 - d / 1500)); s.connect(v); v.connect(AC.destination); s.start(); }
+
 // ---------- Сеть ----------
+let mode = localStorage.pm === 'b' ? 'b' : 'f', bossI = null;
 const skins = {}; let skin = localStorage.ps || '';
 let ws, myId = -1, snaps = [], food = [], R0 = 1800, zone = 1800, alive = false, shake = 0, parts = [], lastM = 20, last = {};
 function connect(cb) {
@@ -26,16 +32,18 @@ function connect(cb) {
   ws.onclose = () => { alive = false; snaps = []; show('menu'); };
   ws.onmessage = e => {
     let m; try { m = JSON.parse(e.data); } catch { return; }
-    if (m.t === 'w') { R0 = m.R; alive = true; snaps = []; }
+    if (m.t === 'w') { R0 = m.R; alive = true; snaps = []; bossI = null; $('bb').classList.toggle('hide', m.g !== 'boss'); }
+    else if (m.t === 'b') { const d = Math.hypot(m.x - cx, m.y - cy); bossSay(m.s, d); if (d < 900) shake = Math.max(shake, 7); }
     else if (m.t === 's') onSnap(m);
     else if (m.t === 'k') { sfx.kill(); shake = 14; burst(m.x, m.y, 30, 60); }
     else if (m.t === 'd') { alive = false; sfx.die(); shake = 25; burst(m.x, m.y, 40, 0); $('ds').textContent = `⚖ ${last.m | 0}   ⚔ ${last.k}   🏆 ${last.rk}`; setTimeout(() => show('dead'), 700); }
-    else if (m.t === 'r') { $('banner').style.color = `hsl(${m.w},90%,60%)`; $('banner').classList.remove('hide'); setTimeout(() => $('banner').classList.add('hide'), 3000); }
+    else if (m.t === 'r') { $('banner').textContent = m.b ? '💀' : '👑'; $('banner').style.color = `hsl(${m.w},90%,60%)`; $('banner').classList.remove('hide'); setTimeout(() => $('banner').classList.add('hide'), 3000); }
   };
 }
 function onSnap(m) {
   const pm = new Map(m.p.map(p => [p[0], p])); myId = m.id;
-  snaps.push({ t: performance.now(), p: m.p, pm }); if (snaps.length > 20) snaps.shift();
+  snaps.push({ t: performance.now(), p: m.p, pm, bs: m.b });
+  if (m.b) $('bf').style.width = (m.b[3] * 100) + '%'; if (snaps.length > 20) snaps.shift();
   food = m.f; zone = m.z;
   if (m.sk) for (const id in m.sk) { const im = new Image(); im.src = m.sk[id]; skins[id] = im; }
   const me = pm.get(myId); if (me) { if (me[3] > lastM + .4) sfx.eat(); lastM = me[3]; last = { m: me[3], k: m.k, rk: m.rk }; }
@@ -54,8 +62,9 @@ function onSnap(m) {
 // Интерполяция: рисуем мир на 100 мс «в прошлом»
 function interp(rt) {
   while (snaps.length > 2 && snaps[1].t <= rt) snaps.shift();
-  const a = snaps[0], b = snaps[1]; if (!a) return []; if (!b) return a.p;
+  const a = snaps[0], b = snaps[1]; if (!a) { bossI = null; return []; } if (!b) { bossI = a.bs; return a.p; }
   const k = Math.max(0, Math.min(1.2, (rt - a.t) / (b.t - a.t)));
+  bossI = a.bs && b.bs ? b.bs.map((v, i) => i < 2 ? a.bs[i] + (v - a.bs[i]) * k : v) : b.bs;
   return b.p.map(q => { const o = a.pm.get(q[0]); return o ? [q[0], o[1] + (q[1] - o[1]) * k, o[2] + (q[2] - o[2]) * k, o[3] + (q[3] - o[3]) * k, q[4], q[5], q[6]] : q; });
 }
 
@@ -71,9 +80,10 @@ setInterval(() => { if (alive && ws.readyState === 1) { ws.send(JSON.stringify({
 
 // ---------- UI ----------
 function show(id) { $('menu').classList.add('hide'); $('dead').classList.add('hide'); $('hud').classList.add('hide'); if (id) $(id).classList.remove('hide'); if (!id) $('hud').classList.remove('hide'); }
-function play() {
-  ac(); localStorage.pn = $('name').value; show(null);
-  const go = () => ws.send(JSON.stringify({ t: 'j', n: $('name').value, s: skin || undefined }));
+function play(g) {
+  mode = g === 'b' ? 'b' : 'f'; ac(); loadBoss(); localStorage.pn = $('name').value; localStorage.pm = mode; show(null);
+  if (mode === 'b') $('bv').play().catch(() => {});
+  const go = () => ws.send(JSON.stringify({ t: 'j', n: $('name').value, s: skin || undefined, g: mode }));
   if (ws && ws.readyState === 1) go(); else if (ws && ws.readyState === 0) ws.addEventListener('open', go, { once: true }); else connect(go);
 }
 // ---------- Свой скин: центр-кроп до 64×64 JPEG (~3 КБ) ----------
@@ -87,8 +97,8 @@ $('file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if
 $('skinx').onclick = () => { skin = ''; localStorage.removeItem('ps'); drawPrev(); };
 drawPrev();
 
-$('name').value = localStorage.pn || ''; $('play').onclick = $('again').onclick = play;
-$('name').addEventListener('keydown', e => e.key === 'Enter' && play());
+$('name').value = localStorage.pn || ''; $('playf').onclick = () => play('f'); $('playb').onclick = () => play('b'); $('again').onclick = () => play(mode); $('back').onclick = () => show('menu');
+$('name').addEventListener('keydown', e => e.key === 'Enter' && play(mode));
 
 // ---------- Частицы ----------
 function burst(x, y, n, h) { for (let i = 0; i < n; i++) { const a = Math.random() * 6.28, s = 80 + Math.random() * 300; parts.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, l: 1, h: h || Math.random() * 360 }); } }
@@ -120,6 +130,12 @@ function frame(now) {
   // частицы
   for (let i = parts.length - 1; i >= 0; i--) { const p = parts[i]; p.x += p.vx * dt; p.y += p.vy * dt; p.l -= dt * 1.5; if (p.l <= 0) { parts.splice(i, 1); continue; }
     g.fillStyle = `hsla(${p.h},100%,60%,${p.l})`; g.beginPath(); g.arc(p.x, p.y, 4 * p.l, 0, 6.283); g.fill(); }
+  // босс: видео-«гифка» в круге
+  if (bossI) { const [bx, by, br, , wu, ch, sy] = bossI, R = br * (sy ? 1 + Math.sin(now / 40) * .06 : 1);
+    if (wu) { g.strokeStyle = `rgba(255,40,60,${.4 + .4 * Math.sin(now / 50)})`; g.lineWidth = 8; g.beginPath(); g.arc(bx, by, R + 40 + (now % 400) / 8, 0, 6.283); g.stroke(); }
+    g.shadowColor = ch ? '#fff' : '#f24'; g.shadowBlur = 50; g.fillStyle = '#000'; g.beginPath(); g.arc(bx, by, R, 0, 6.283); g.fill(); g.shadowBlur = 0;
+    const v = $('bv'); if (v.readyState >= 2) { g.save(); g.beginPath(); g.arc(bx, by, R, 0, 6.283); g.clip(); g.drawImage(v, bx - R, by - R, R * 2, R * 2); g.restore(); }
+    g.strokeStyle = sy ? '#fff' : '#f24'; g.lineWidth = 6; g.beginPath(); g.arc(bx, by, R, 0, 6.283); g.stroke(); }
   // игроки (мелкие сначала)
   ps.sort((a, b) => a[3] - b[3]);
   for (const p of ps) {
@@ -133,6 +149,10 @@ function frame(now) {
     if (p[6]) { g.fillStyle = '#fffc'; g.font = '14px system-ui'; g.textAlign = 'center'; g.fillText(p[6], p[1], p[2] - r - 8); }
   }
   g.restore();
+  if (bossI && me) { const sx = W / 2 + (bossI[0] - cx) * z, sy = H / 2 + (bossI[1] - cy) * z, e = 40 * dpr;
+    if (sx < 0 || sy < 0 || sx > W || sy > H) { const a = Math.atan2(sy - H / 2, sx - W / 2);
+      g.save(); g.translate(Math.max(e, Math.min(W - e, sx)), Math.max(e, Math.min(H - e, sy))); g.rotate(a); g.fillStyle = '#f24'; g.shadowColor = '#f24'; g.shadowBlur = 15;
+      g.beginPath(); g.moveTo(16 * dpr, 0); g.lineTo(-12 * dpr, -11 * dpr); g.lineTo(-12 * dpr, 11 * dpr); g.fill(); g.restore(); } }
 }
 requestAnimationFrame(frame);
 })();
