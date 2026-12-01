@@ -41,3 +41,6 @@ background:conic-gradient(#0000 calc(var(--p,0)*1%),#ff03 0);box-shadow:0 0 20px
 #mp button.on{background:#0ff3}
 #flash{position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none;z-index:4}
 #ver{position:fixed;left:50%;bottom:4px;transform:translateX(-50%);font-size:11px;opacity:.35;pointer-events:none;z-index:5}
+#bb div{position:relative}
+#bb div::after{content:"";position:absolute;left:30%;top:0;bottom:0;width:2px;background:#fff9}
+#bb.rage #bf{background:linear-gradient(90deg,#f0f,#f24)}

@@ -29,6 +29,7 @@ function sched(i, t) {
   const B = mode === 'b', s = i % 16, bar = BAR[(i / 16 | 0) % 4], k = Math.pow(2, bar / 12);
   if (s % 4 === 0 || (B && s % 8 === 6)) kick(t);
   if (s % 2) hat(t);
+  if (bph) { if (s % 2 === 0) kick(t); if (s % 4 === 2) note(55 * k * 1.414, t, .1, 'sawtooth', .05); }   // ярость босса
   if (s % 2 === 0) note(55 * k * (B && s % 8 === 4 ? 1.06 : 1), t, .22, B ? 'sawtooth' : 'square', .07);
   note(SCALE[ARP[s % 8]] * k * (B ? .5 : 1), t, .13, B ? 'square' : 'triangle', B ? .035 : .06);
   if (s === 0 && (i / 16 | 0) % 2 === 0) for (const m of [1, 1.2, 1.5]) note(110 * k * m, t, 3.2, 'sine', .03);
@@ -36,7 +37,7 @@ function sched(i, t) {
 function startMusic() {
   noiseBuf = AC.createBuffer(1, AC.sampleRate * .1, AC.sampleRate); const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
   mnext = AC.currentTime + .1;
-  setInterval(() => { if (track || AC.state !== 'running') { mnext = Math.max(mnext, AC.currentTime); return; } while (mnext < AC.currentTime + .25) { sched(mstep++, mnext); mnext += 60 / (mode === 'b' ? 132 : 110) / 4; } }, 60);
+  setInterval(() => { if (track || AC.state !== 'running') { mnext = Math.max(mnext, AC.currentTime); return; } while (mnext < AC.currentTime + .25) { sched(mstep++, mnext); mnext += 60 / (mode === 'b' ? (bph ? 168 : 132) : 110) / 4; } }, 60);
 }
 function beep(f, d, type = 'sine', v = .08, sl = 0) {
   if (!AC) return; const o = AC.createOscillator(), a = AC.createGain(), t = AC.currentTime;
@@ -45,7 +46,8 @@ function beep(f, d, type = 'sine', v = .08, sl = 0) {
   a.gain.setValueAtTime(v, t); a.gain.exponentialRampToValueAtTime(.001, t + d);
   o.connect(a); a.connect(OUT); o.start(t); o.stop(t + d);
 }
-const sfx = { eat: () => beep(500 + Math.random() * 300, .08, 'sine', .04), dash: () => beep(300, .25, 'sawtooth', .05, 600),
+const sfx = { roar: () => { beep(110, .9, 'sawtooth', .12, -70); beep(70, 1, 'square', .1, -30); }, warn: () => { beep(900, .12, 'square', .05); setTimeout(() => beep(900, .12, 'square', .05), 160); },
+  laser: () => beep(1000, .5, 'sawtooth', .07, -800), boom: () => beep(120, .4, 'sine', .15, -90), zap: () => beep(600, .25, 'square', .08, -500), eat: () => beep(500 + Math.random() * 300, .08, 'sine', .04), dash: () => beep(300, .25, 'sawtooth', .05, 600),
   kill: () => { beep(200, .3, 'square', .08, 400); beep(600, .2, 'sine', .08, 300); }, die: () => beep(300, .7, 'sawtooth', .1, -250) };
 
 // Реплики босса (нарезаны из загруженного mp4), громкость зависит от расстояния
@@ -63,8 +65,8 @@ function bossSay(i, d) { if (!AC || muted) return; const b = bsnd[i];
 
 // ---------- Сеть ----------
 let mode = localStorage.pm === 'b' ? 'b' : 'f', bossI = null;
-const skins = {}; let skin = localStorage.ps || '';
-let ws, myId = -1, snaps = [], food = [], R0 = 1800, zone = 1800, alive = false, shake = 0, parts = [], lastM = 20, last = {};
+const skins = {}, BIM = [1, 2, 3].map(i => { const im = new Image(); im.src = 'a/p' + i + '.jpg'; return im; }); let skin = localStorage.ps || '';
+let ws, myId = -1, snaps = [], food = [], R0 = 1800, zone = 1800, alive = false, shake = 0, parts = [], lastM = 20, last = {}, bph = false, lastLk = 0, bombs = [], bombsT = 0, rings = [], txts = [];
 function connect(cb) {
   ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
   ws.onopen = cb;
@@ -76,7 +78,12 @@ function connect(cb) {
     else if (m.t === 's') onSnap(m);
     else if (m.t === 'bd') { deathSnd(); shake = 40; burst(m.x, m.y, 90, 0); burst(m.x, m.y, 60, 0); const f = $('flash'); f.style.transition = 'none'; f.style.opacity = .9; requestAnimationFrame(() => { f.style.transition = 'opacity 1.2s'; f.style.opacity = 0; });
       $('banner').textContent = '🎉'; $('banner').style.color = '#fff'; $('banner').classList.remove('hide'); setTimeout(() => $('banner').classList.add('hide'), 8000); }
-    else if (m.t === 'k') { sfx.kill(); shake = 14; burst(m.x, m.y, 30, 60); }
+    else if (m.t === 'k') { sfx.kill(); shake = 14; burst(m.x, m.y, 30, 60); if (m.v) txts.push({ x: m.x + (Math.random() - .5) * 80, y: m.y - 90, s: '−' + m.v, l: 1 }); }
+    else if (m.t === 'ph') { sfx.roar(); shake = 38; rings.push({ x: m.x, y: m.y, l: 1, R: 650 }); burst(m.x, m.y, 70, 0);
+      const f = $('flash'); f.style.background = '#f24'; f.style.transition = 'none'; f.style.opacity = .8; requestAnimationFrame(() => { f.style.transition = 'opacity 1s'; f.style.opacity = 0; setTimeout(() => f.style.background = '#fff', 1100); });
+      $('banner').textContent = '😈'; $('banner').style.color = '#f24'; $('banner').classList.remove('hide'); setTimeout(() => $('banner').classList.add('hide'), 2000); }
+    else if (m.t === 'bm') { sfx.boom(); rings.push({ x: m.x, y: m.y, l: 1, R: 130 }); burst(m.x, m.y, 18, 20); if (Math.hypot(m.x - cx, m.y - cy) < 500) shake = Math.max(shake, 9); }
+    else if (m.t === 'lh') { sfx.zap(); shake = 14; }
     else if (m.t === 'd') { alive = false; sfx.die(); shake = 25; burst(m.x, m.y, 40, 0); $('ds').textContent = `⚖ ${last.m | 0}   ⚔ ${last.k}   🏆 ${last.rk}`; setTimeout(() => show('dead'), 700); }
     else if (m.t === 'r') { $('banner').textContent = m.b ? '💀' : '👑'; $('banner').style.color = `hsl(${m.w},90%,60%)`; $('banner').classList.remove('hide'); setTimeout(() => $('banner').classList.add('hide'), 3000); }
   };
@@ -84,6 +91,9 @@ function connect(cb) {
 function onSnap(m) {
   const pm = new Map(m.p.map(p => [p[0], p])); myId = m.id;
   snaps.push({ t: performance.now(), p: m.p, pm, bs: m.b });
+  bph = !!(m.b && m.b[8] === 2); bombs = m.bo || []; bombsT = performance.now();
+  if (m.b && m.b[10] !== lastLk) { lastLk = m.b[10]; if (lastLk === 1) sfx.warn(); else if (lastLk === 2) sfx.laser(); } if (!m.b) lastLk = 0;
+  $('bb').classList.toggle('rage', bph); $('bb').firstElementChild.textContent = bph ? '😈' : '💀';
   if (m.b) $('bf').style.width = (m.b[3] * 100) + '%'; if (snaps.length > 20) snaps.shift();
   food = m.f; zone = m.z;
   if (m.sk) for (const id in m.sk) { const im = new Image(); im.src = m.sk[id]; skins[id] = im; }
@@ -105,7 +115,7 @@ function interp(rt) {
   while (snaps.length > 2 && snaps[1].t <= rt) snaps.shift();
   const a = snaps[0], b = snaps[1]; if (!a) { bossI = null; return []; } if (!b) { bossI = a.bs; return a.p; }
   const k = Math.max(0, Math.min(1.2, (rt - a.t) / (b.t - a.t)));
-  bossI = a.bs && b.bs ? b.bs.map((v, i) => i < 2 ? a.bs[i] + (v - a.bs[i]) * k : v) : b.bs;
+  bossI = a.bs && b.bs ? b.bs.map((v, i) => (i < 2 || i === 11) ? a.bs[i] + (v - a.bs[i]) * k : v) : b.bs;
   return b.p.map(q => { const o = a.pm.get(q[0]); return o ? [q[0], o[1] + (q[1] - o[1]) * k, o[2] + (q[2] - o[2]) * k, o[3] + (q[3] - o[3]) * k, q[4], q[5], q[6]] : q; });
 }
 
@@ -144,6 +154,17 @@ $('name').addEventListener('keydown', e => e.key === 'Enter' && play(mode));
 // ---------- Частицы ----------
 function burst(x, y, n, h) { for (let i = 0; i < n; i++) { const a = Math.random() * 6.28, s = 80 + Math.random() * 300; parts.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, l: 1, h: h || Math.random() * 360 }); } }
 
+// Лицо босса: видео (фаза 1) или одна из картинок с глитчем (фаза 2)
+function face(bx, by, R, ph, bk) {
+  g.save(); g.beginPath(); g.arc(bx, by, R, 0, 6.283); g.clip();
+  if (ph === 2) { const im = BIM[bk]; if (im && im.complete && im.naturalWidth) { const j = Math.random() < .12 ? 16 : 3, ox = (Math.random() - .5) * j, oy = (Math.random() - .5) * j;
+      g.drawImage(im, bx - R + ox, by - R + oy, R * 2, R * 2);
+      if (Math.random() < .12) { const sy = Math.random(); g.drawImage(im, 0, sy * im.naturalHeight, im.naturalWidth, 24, bx - R + 30, by - R + sy * R * 2, R * 2, 18); }
+      g.fillStyle = 'rgba(255,0,40,.2)'; g.fillRect(bx - R, by - R, R * 2, R * 2); } }
+  else { const v = $('bv'); if (v.readyState >= 2) g.drawImage(v, bx - R, by - R, R * 2, R * 2); }
+  g.restore();
+}
+
 // ---------- Рендер ----------
 let cx = 0, cy = 0, cz = 1, prev = performance.now();
 function frame(now) {
@@ -173,16 +194,24 @@ function frame(now) {
   // частицы
   for (let i = parts.length - 1; i >= 0; i--) { const p = parts[i]; p.x += p.vx * dt; p.y += p.vy * dt; p.l -= dt * 1.5; if (p.l <= 0) { parts.splice(i, 1); continue; }
     g.fillStyle = `hsla(${p.h},100%,60%,${p.l})`; g.beginPath(); g.arc(p.x, p.y, 4 * p.l, 0, 6.283); g.fill(); }
-  // босс: видео-«гифка» в круге (+ анимация смерти)
-  if (bossI) { const [bx, by, br, , wu, ch, sy, dd] = bossI, dying = dd >= 0, pr = dying ? Math.min(1, dd / 3500) : 0;
+  // бомбы-мишени (фаза 2)
+  for (const o of bombs) { const left = Math.max(0, o[2] - (now - bombsT)), p = 1 - Math.min(1, left / 1300);
+    g.strokeStyle = `rgba(255,40,60,${.5 + .4 * Math.sin(now / 60)})`; g.lineWidth = 5; g.beginPath(); g.arc(o[0], o[1], 110, 0, 6.283); g.stroke();
+    g.fillStyle = `rgba(255,40,60,${.12 + .3 * p})`; g.beginPath(); g.arc(o[0], o[1], 110 * p, 0, 6.283); g.fill(); }
+  // босс: видео / картинка в круге, лазеры, анимация смерти
+  if (bossI) { const [bx, by, br, , wu, ch, sy, dd, ph, bk, lk, la] = bossI, dying = dd >= 0, pr = dying ? Math.min(1, dd / 3500) : 0;
+    if (ph === 2 && lk && !dying) for (let k = 0; k < 3; k++) { const a = la + k * 2.094, ex = bx + Math.cos(a) * 2200, ey = by + Math.sin(a) * 2200;
+      if (lk === 1) { g.strokeStyle = `rgba(255,60,80,${.25 + .25 * Math.sin(now / 40)})`; g.lineWidth = 4; g.setLineDash([22, 18]); g.beginPath(); g.moveTo(bx, by); g.lineTo(ex, ey); g.stroke(); g.setLineDash([]); }
+      else { g.globalCompositeOperation = 'lighter'; g.shadowColor = '#f24'; g.shadowBlur = 30; g.strokeStyle = '#f24'; g.lineWidth = 30 + Math.sin(now / 30) * 4; g.beginPath(); g.moveTo(bx, by); g.lineTo(ex, ey); g.stroke();
+        g.shadowBlur = 0; g.strokeStyle = '#fff'; g.lineWidth = 9; g.beginPath(); g.moveTo(bx, by); g.lineTo(ex, ey); g.stroke(); g.globalCompositeOperation = 'source-over'; } }
     if (dying) { for (let k = 0; k < 3; k++) { const rr = br + ((dd * .5 + k * 140) % 520); g.strokeStyle = `hsla(${(k * 120 + now / 5) % 360},100%,60%,${Math.max(0, 1 - rr / 600)})`; g.lineWidth = 10; g.beginPath(); g.arc(bx, by, rr, 0, 6.283); g.stroke(); }
       if (Math.random() < .8) parts.push({ x: bx + (Math.random() - .5) * 200, y: by + (Math.random() - .5) * 200, vx: (Math.random() - .5) * 500, vy: -Math.random() * 400 - 100, l: 1.2, h: Math.random() * 360 }); }
     if (pr < 1) { const R = br * (sy ? 1 + Math.sin(now / 40) * .06 : 1) * (dying ? (1 - .75 * pr) * (1 + .08 * Math.sin(now / 25)) : 1); g.globalAlpha = 1 - pr * .6;
       if (wu) { g.strokeStyle = `rgba(255,40,60,${.4 + .4 * Math.sin(now / 50)})`; g.lineWidth = 8; g.beginPath(); g.arc(bx, by, R + 40 + (now % 400) / 8, 0, 6.283); g.stroke(); }
-      g.shadowColor = ch ? '#fff' : '#f24'; g.shadowBlur = 50; g.fillStyle = '#000'; g.beginPath(); g.arc(bx, by, R, 0, 6.283); g.fill(); g.shadowBlur = 0;
-      const v = $('bv'); if (v.readyState >= 2) { g.save(); g.beginPath(); g.arc(bx, by, R, 0, 6.283); g.clip(); g.drawImage(v, bx - R, by - R, R * 2, R * 2); g.restore(); }
-      if (sy) { g.font = '44px system-ui'; g.textAlign = 'center'; g.fillText('💬', bx + R * .75, by - R * .85); }
-      g.strokeStyle = sy ? '#fff' : '#f24'; g.lineWidth = 6; g.beginPath(); g.arc(bx, by, R, 0, 6.283); g.stroke(); g.globalAlpha = 1; } }
+      g.shadowColor = ch ? '#fff' : ph === 2 ? '#f0f' : '#f24'; g.shadowBlur = 50; g.fillStyle = '#000'; g.beginPath(); g.arc(bx, by, R, 0, 6.283); g.fill(); g.shadowBlur = 0;
+      face(bx, by, R, ph, bk);
+      if (sy) { g.font = '44px system-ui'; g.textAlign = 'center'; g.fillText(ph === 2 ? '😈' : '💬', bx + R * .75, by - R * .85); }
+      g.strokeStyle = sy ? '#fff' : ph === 2 ? '#f0f' : '#f24'; g.lineWidth = 6; g.beginPath(); g.arc(bx, by, R, 0, 6.283); g.stroke(); g.globalAlpha = 1; } }
   // игроки (мелкие сначала)
   ps.sort((a, b) => a[3] - b[3]);
   for (const p of ps) {
@@ -195,11 +224,16 @@ function frame(now) {
     if (p[0] === myId) { g.strokeStyle = '#fff'; g.lineWidth = 3; g.beginPath(); g.arc(p[1], p[2], r + 5, 0, 6.283); g.stroke(); }
     if (p[6]) { g.fillStyle = '#fffc'; g.font = '14px system-ui'; g.textAlign = 'center'; g.fillText(p[6], p[1], p[2] - r - 8); }
   }
+  for (let i = rings.length - 1; i >= 0; i--) { const r = rings[i]; r.l -= dt * 1.6; if (r.l <= 0) { rings.splice(i, 1); continue; }
+    g.strokeStyle = `rgba(255,${80 + r.l * 120 | 0},60,${r.l})`; g.lineWidth = 8 * r.l + 2; g.beginPath(); g.arc(r.x, r.y, r.R * (1 - r.l), 0, 6.283); g.stroke(); }
+  g.font = 'bold 34px system-ui'; g.textAlign = 'center';
+  for (let i = txts.length - 1; i >= 0; i--) { const t = txts[i]; t.y -= 70 * dt; t.l -= dt * 1.2; if (t.l <= 0) { txts.splice(i, 1); continue; } g.fillStyle = `rgba(255,230,80,${t.l})`; g.fillText(t.s, t.x, t.y); }
   g.restore();
   if (bossI && me) { const sx = W / 2 + (bossI[0] - cx) * z, sy = H / 2 + (bossI[1] - cy) * z, e = 40 * dpr;
     if (sx < 0 || sy < 0 || sx > W || sy > H) { const a = Math.atan2(sy - H / 2, sx - W / 2);
       g.save(); g.translate(Math.max(e, Math.min(W - e, sx)), Math.max(e, Math.min(H - e, sy))); g.rotate(a); g.fillStyle = '#f24'; g.shadowColor = '#f24'; g.shadowBlur = 15;
       g.beginPath(); g.moveTo(16 * dpr, 0); g.lineTo(-12 * dpr, -11 * dpr); g.lineTo(-12 * dpr, 11 * dpr); g.fill(); g.restore(); } }
+  if (bph) { const gr = g.createRadialGradient(W / 2, H / 2, Math.min(W, H) * .35, W / 2, H / 2, Math.max(W, H) * .75); gr.addColorStop(0, 'rgba(255,0,40,0)'); gr.addColorStop(1, `rgba(255,0,40,${.28 + .12 * Math.sin(now / 200)})`); g.fillStyle = gr; g.fillRect(0, 0, W, H); }   // красная виньетка ярости
 }
 requestAnimationFrame(frame);
 })();
