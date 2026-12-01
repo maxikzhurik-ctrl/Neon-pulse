@@ -15,7 +15,7 @@ const srv = http.createServer((q, r) => {
   const fp = path.join(__dirname, 'public', f);
   fs.stat(fp, (e, st) => {
     if (e) { r.writeHead(500); return r.end(); }
-    const h = { 'Content-Type': MIME[path.extname(f)], 'Accept-Ranges': 'bytes', 'Cache-Control': /^[am]\//.test(f) ? 'public, max-age=86400' : 'no-cache' };
+    const h = { 'Content-Type': MIME[path.extname(f)], 'Accept-Ranges': 'bytes', 'Cache-Control': /^[am]\//.test(f) ? 'public, max-age=86400' : 'no-store' };
     let s = 0, en = st.size - 1, code = 200; const m = /bytes=(\d*)-(\d*)/.exec(q.headers.range || '');
     if (m) { s = m[1] ? +m[1] : 0; en = m[2] ? Math.min(+m[2], st.size - 1) : st.size - 1; if (s > en) { r.writeHead(416); return r.end(); } code = 206; h['Content-Range'] = `bytes ${s}-${en}/${st.size}`; } // Range нужен Safari для <video>
     h['Content-Length'] = en - s + 1; r.writeHead(code, h); fs.createReadStream(fp, { start: s, end: en }).pipe(r);
@@ -187,4 +187,9 @@ const safe = f => () => { try { f(); } catch (e) { console.error(e); } };
 process.on('uncaughtException', e => console.error(e));
 process.on('unhandledRejection', e => console.error(e));
 for (const r of Object.values(rooms)) { setInterval(safe(r.tick), 1000 / TICK); setInterval(safe(r.snap), 50); }
-srv.listen(PORT, () => console.log('Neon Pulse on :' + PORT));
+// диагностика: сразу видно, если какие-то файлы не попали в деплой
+const NEED = ['public/index.html', 'public/style.css', 'public/game.js', 'public/a/boss.mp4', 'public/a/d1.mp3', 'public/a/d2.mp3']
+  .concat(Array.from({ length: NSND }, (_, i) => `public/a/s${i + 1}.mp3`), Array.from({ length: 6 }, (_, i) => `public/m/m${i + 1}.mp3`));
+const miss = NEED.filter(f => !fs.existsSync(path.join(__dirname, f)));
+console.log(miss.length ? 'MISSING FILES: ' + miss.join(', ') : 'assets ok', '| bot skins:', Object.values(BSK).flat().length);
+srv.listen(PORT, () => console.log('Neon Pulse v6 on :' + PORT));

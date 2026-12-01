@@ -40,3 +40,4 @@ background:conic-gradient(#0000 calc(var(--p,0)*1%),#ff03 0);box-shadow:0 0 20px
 #mp button{background:none;border:0;color:#fff;padding:8px 12px;text-align:left;font-size:14px;cursor:pointer;border-radius:8px}
 #mp button.on{background:#0ff3}
 #flash{position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none;z-index:4}
+#ver{position:fixed;left:50%;bottom:4px;transform:translateX(-50%);font-size:11px;opacity:.35;pointer-events:none;z-index:5}
