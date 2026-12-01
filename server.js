@@ -5,7 +5,7 @@ const PORT = process.env.PORT || 3000;
 const R0 = 1800, R1 = 450, ROUND = 180, FOOD = 260, TICK = 30, MAXP = 60, BOTS = 6, NSND = 11;
 const FILES = { '/': 'index.html', '/index.html': 'index.html', '/style.css': 'style.css', '/game.js': 'game.js' };
 const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mp3': 'audio/mpeg', '.mp4': 'video/mp4' };
-const AUD = /^\/a\/(boss\.mp4|s(?:[1-9]|1[01])\.mp3)$/;
+const AUD = /^\/a\/(boss\.mp4|s(?:[1-9]|1[01])\.mp3|d[12]\.mp3)$|^\/m\/m[1-6]\.mp3$/;
 
 const srv = http.createServer((q, r) => {
   const u = q.url.split('?')[0];
@@ -15,7 +15,7 @@ const srv = http.createServer((q, r) => {
   const fp = path.join(__dirname, 'public', f);
   fs.stat(fp, (e, st) => {
     if (e) { r.writeHead(500); return r.end(); }
-    const h = { 'Content-Type': MIME[path.extname(f)], 'Accept-Ranges': 'bytes', 'Cache-Control': f.startsWith('a/') ? 'public, max-age=86400' : 'no-cache' };
+    const h = { 'Content-Type': MIME[path.extname(f)], 'Accept-Ranges': 'bytes', 'Cache-Control': /^[am]\//.test(f) ? 'public, max-age=86400' : 'no-cache' };
     let s = 0, en = st.size - 1, code = 200; const m = /bytes=(\d*)-(\d*)/.exec(q.headers.range || '');
     if (m) { s = m[1] ? +m[1] : 0; en = m[2] ? Math.min(+m[2], st.size - 1) : st.size - 1; if (s > en) { r.writeHead(416); return r.end(); } code = 206; h['Content-Range'] = `bytes ${s}-${en}/${st.size}`; } // Range нужен Safari для <video>
     h['Content-Length'] = en - s + 1; r.writeHead(code, h); fs.createReadStream(fp, { start: s, end: en }).pipe(r);
@@ -35,6 +35,12 @@ function okSkin(s) { // только маленький валидный JPEG; �
   const h = Buffer.from(b.slice(0, 8), 'base64'); return h[0] === 0xFF && h[1] === 0xD8 && h[2] === 0xFF ? s : null;
 }
 
+// Скины ботов: skins/*.jpg (c1..c6 — одна группа, остальные по одной), берём случайную группу, потом случайный файл
+const BSK = {};
+try { const dir = path.join(__dirname, 'skins'); for (const f of fs.readdirSync(dir)) if (/\.jpg$/i.test(f)) (BSK[f.replace(/\d*\.jpg$/i, '')] ||= []).push(PFX + fs.readFileSync(path.join(dir, f)).toString('base64')); } catch {}
+const BG = Object.values(BSK);
+const botSkin = () => { if (!BG.length) return null; const g = BG[Math.random() * BG.length | 0]; return g[Math.random() * g.length | 0]; };
+
 function Room(mode) {
   const B = mode === 'boss', ZE = B ? 900 : R1;
   const players = new Map(); let food = [], nid = 1, t0 = Date.now(), lastT = Date.now(), boss = null;
@@ -43,7 +49,7 @@ function Room(mode) {
   const addFood = (x, y, v) => { food.push({ x: Math.round(x), y: Math.round(y), v: Math.round(v * 10) / 10 }); if (food.length > FOOD + 300) food.shift(); };
   const refill = () => { while (food.length < FOOD) { const [x, y] = spawnPt(zoneR()); addFood(x, y, rnd(1, 2.5)); } };
   const newBoss = () => { const mx = 700 + 300 * Math.max(1, hum()), n = Date.now();
-    return { x: 0, y: 0, r: 90, max: mx, hp: mx, a: 0, ds: 0, wu: 0, cd: n + 5000, stun: 0, say: n + 3000, sa: 0 }; };
+    return { x: 0, y: 0, r: 90, max: mx, hp: mx, a: 0, ds: 0, wu: 0, cd: n + 5000, stun: 0, say: n + 3000, sa: 0, dead: 0 }; };
   if (B) boss = newBoss();
   function spawn() { for (let i = 0; i < 6; i++) { const [x, y] = spawnPt(zoneR() * .85); if (!boss || Math.hypot(x - boss.x, y - boss.y) > 500) return [x, y]; } return spawnPt(zoneR() * .85); }
   function mk(name, ws, bot, sk) {
@@ -76,7 +82,13 @@ function Room(mode) {
     t0 = Date.now(); food = []; refill(); if (B) boss = newBoss();
     for (const p of players.values()) { const [x, y] = spawn(); Object.assign(p, { x, y, m: 20, ds: 0, k: 0, inv: 0, dmg: 0 }); }
   }
+  function bossDie(now) {   // смерть босса: дождь добычи, награда, 8 секунд празднования
+    boss.dead = now; boss.hp = 0;
+    for (let i = 0; i < 45; i++) { const a = rnd(0, 6.283), d = rnd(40, 330); addFood(boss.x + Math.cos(a) * d, boss.y + Math.sin(a) * d, rnd(3, 7)); }
+    for (const p of players.values()) { p.m += 10 + p.dmg * 0.05; send(p.ws, { t: 'bd', x: boss.x | 0, y: boss.y | 0 }); }
+  }
   function tickBoss(now, dt, arr) {
+    if (boss.dead) { if (now - boss.dead > 8000) endRound(true); return; }
     const mx = 700 + 300 * Math.max(1, hum()); boss.hp *= mx / boss.max; boss.max = mx;
     let tg = null, bd = 1e9;
     for (const p of arr) { const d = Math.hypot(p.x - boss.x, p.y - boss.y); if (d < bd) { bd = d; tg = p; } }
@@ -102,14 +114,14 @@ function Room(mode) {
         send(p.ws, { t: 'k', x: boss.x, y: boss.y });
       } else { boss.hp = Math.min(boss.max, boss.hp + boss.max * .03); kill(p, null); }   // без рывка — тебя съели
     }
-    if (boss.hp <= 0) endRound(true);
+    if (boss.hp <= 0) bossDie(now);
   }
   function tick() {
     const now = Date.now(), dt = Math.min(0.1, (now - lastT) / 1000); lastT = now;
     if (!hum()) { t0 = now; if (B) boss = newBoss(); return; }   // пустую комнату не считаем
     if ((now - t0) / 1000 > ROUND) endRound(false);
     const Z = zoneR(now);
-    while (players.size < BOTS) mk(BN[nid % BN.length], null, true);
+    while (players.size < BOTS) mk(BN[nid % BN.length], null, true, botSkin());
     for (const p of players.values()) {
       if (p.bot) ai(p);
       if (p.want && now >= p.cd && p.m > 14) { p.ds = now + 300; p.cd = now + 1200; p.m *= 0.94; p.hit = 0; }
@@ -138,7 +150,7 @@ function Room(mode) {
     const now = Date.now(), tl = Math.max(0, ROUND - (now - t0) / 1000) | 0, Z = zoneR(now) | 0;
     const all = [...players.values()].sort((a, b) => b.m - a.m);
     const lb = all.slice(0, 5).map(p => [p.id, p.h, p.m | 0, p.n]);
-    const bb = boss ? [boss.x | 0, boss.y | 0, boss.r, +Math.max(0, boss.hp / boss.max).toFixed(3), now < boss.wu ? 1 : 0, now < boss.ds ? 1 : 0, now - boss.sa < 600 ? 1 : 0] : undefined;
+    const bb = boss ? [boss.x | 0, boss.y | 0, boss.r, +Math.max(0, boss.hp / boss.max).toFixed(3), now < boss.wu ? 1 : 0, now < boss.ds ? 1 : 0, now - boss.sa < 600 ? 1 : 0, boss.dead ? now - boss.dead : -1] : undefined;
     for (const p of all) { if (p.bot || !p.ws || p.ws.readyState !== 1 || p.ws.bufferedAmount > 200000) continue; // не душим медленных клиентов
       const ps = [], fs = [], sk = {}, need = new Set(lb.map(r => r[0]));
       for (const q of all) if (Math.abs(q.x - p.x) < 1000 && Math.abs(q.y - p.y) < 1000) {
