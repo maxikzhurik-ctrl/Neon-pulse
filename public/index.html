@@ -1,16 +1,17 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>Neon Pulse</title><link rel="stylesheet" href="style.css?v=7"></head>
+<title>Neon Pulse</title><link rel="stylesheet" href="style.css?v=8"></head>
 <body>
 <canvas id="c"></canvas>
-<button id="mute">🔊</button><button id="mus">🎵</button><div id="mp" class="hide"></div><div id="flash"></div><div id="ver">v7</div>
+<button id="mute">🔊</button><button id="mus">🎵</button><div id="mp" class="hide"><div id="ml"></div><label>🎵<input type="range" id="vm" min="0" max="100"></label><label>🔊<input type="range" id="vs" min="0" max="100"></label></div><div id="flash"></div><div id="ver">v8</div>
 <video id="bv" src="a/boss.mp4" muted loop playsinline preload="auto"></video>
 <div id="hud" class="hide">
   <div id="lb"></div>
   <div id="tm">⏱ <b id="tl">0</b></div>
   <div id="ms">⚖ <b id="mv">0</b> &nbsp; ⚔ <b id="kv">0</b> &nbsp; 🏆 <b id="rv">0</b></div>
   <div id="bb" class="hide"><span>💀</span><div><b id="bf"></b></div></div>
+  <div id="em"><button>👋</button><button>😂</button><button>😡</button><button>🔥</button></div><div id="combo"></div>
   <button id="dash">⚡</button>
 </div>
 <div id="banner" class="hide">👑</div>
@@ -21,6 +22,6 @@
   <div class="modes"><button id="playf" class="big">👥</button><button id="playb" class="big boss">👹</button></div>
   <p class="ic">🖱 ➜ &nbsp; ␣ ⚡ &nbsp; 👆 ➜</p>
 </div>
-<div id="dead" class="ov hide"><h1>💀</h1><p id="ds"></p><div class="modes"><button id="again" class="big">▶</button><button id="back" class="big sm">☰</button></div></div>
-<script src="game.js?v=7"></script>
+<div id="dead" class="ov hide"><h1>💀</h1><p id="ds"></p><div class="modes"><button id="again" class="big">▶</button><button id="back" class="big sm">☰</button><button id="share" class="big sm">📤</button></div></div>
+<script src="game.js?v=8"></script>
 </body></html>

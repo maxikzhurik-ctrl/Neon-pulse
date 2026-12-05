@@ -5,20 +5,25 @@ const rs = () => { dpr = Math.min(devicePixelRatio || 1, 2); W = cv.width = inne
 addEventListener('resize', rs); rs();
 
 // ---------- Звук (Web Audio, без файлов) ----------
-let AC, OUT, MUS, TG, mus, muted = localStorage.pmu === '1', track = Math.min(6, +localStorage.pt || 0);
+let AC, OUT, MUS, TG, MG, SFX, mus, muted = localStorage.pmu === '1', track = localStorage.ptn || '', mvol = localStorage.pmv ? +localStorage.pmv : .7, svol = localStorage.psv ? +localStorage.psv : .8;
 const ac = () => {
-  if (!AC) { AC = new (window.AudioContext || window.webkitAudioContext)(); OUT = AC.createGain(); OUT.gain.value = muted ? 0 : 1; OUT.connect(AC.destination); MUS = AC.createGain(); MUS.gain.value = .5; MUS.connect(OUT); startMusic();
-    TG = AC.createGain(); TG.gain.value = .7; TG.connect(OUT); mus = new Audio(); mus.loop = true; mus.onerror = () => { $('mus').textContent = '⚠'; }; AC.createMediaElementSource(mus).connect(TG); setTrack(track); }
+  if (!AC) { AC = new (window.AudioContext || window.webkitAudioContext)(); OUT = AC.createGain(); OUT.gain.value = muted ? 0 : 1; OUT.connect(AC.destination); MG = AC.createGain(); MG.gain.value = mvol * mvol; MG.connect(OUT); SFX = AC.createGain(); SFX.gain.value = svol * svol; SFX.connect(OUT); MUS = AC.createGain(); MUS.gain.value = .5; MUS.connect(MG); startMusic();
+    TG = AC.createGain(); TG.gain.value = .7; TG.connect(MG); mus = new Audio(); mus.loop = true; mus.onerror = () => { $('mus').textContent = '⚠'; }; AC.createMediaElementSource(mus).connect(TG); setTrack(track); }
   if (AC.state === 'suspended') AC.resume();
 };
 document.addEventListener('visibilitychange', () => { if (!AC) return; if (document.hidden) { AC.suspend(); mus.pause(); } else { AC.resume(); if (track) mus.play().catch(() => {}); } });
 $('mute').textContent = muted ? '🔇' : '🔊';
 $('mute').onclick = () => { ac(); muted = !muted; localStorage.pmu = muted ? '1' : '0'; OUT.gain.value = muted ? 0 : 1; $('mute').textContent = muted ? '🔇' : '🔊'; };
-// ---------- Выбор музыки: 🎹 синтвейв или треки из public/m ----------
-const TRACKS = ['🎹 Synth', 'Я сказал выключай', 'Газява газява', 'Узбагойся', 'Physics', 'Космос x Газява', 'Династия'];
-function setTrack(i) { track = i; localStorage.pt = i; $('mus').textContent = '🎵'; if (mus) { if (i) { mus.src = 'm/m' + i + '.mp3'; mus.play().catch(() => {}); } else mus.pause(); } document.querySelectorAll('#mp button').forEach((b, k) => b.classList.toggle('on', k === i)); }
-TRACKS.forEach((n, i) => { const b = document.createElement('button'); b.textContent = n; b.onclick = () => { ac(); setTrack(i); $('mp').classList.add('hide'); }; $('mp').append(b); });
-$('mus').onclick = () => { ac(); $('mp').classList.toggle('hide'); }; setTrack(track);
+// ---------- Выбор музыки: 🎹 синтвейв или любые треки из public/m (список приходит с сервера) ----------
+let TRACKS = [];
+function setTrack(name) { track = name; localStorage.ptn = name; $('mus').textContent = '🎵'; if (mus) { if (name) { mus.src = 'm/' + encodeURIComponent(name); mus.play().catch(() => {}); } else mus.pause(); } document.querySelectorAll('#ml button').forEach(b => b.classList.toggle('on', b.dataset.f === name)); }
+function buildTracks() { const L = $('ml'); L.textContent = ''; for (const f of [''].concat(TRACKS)) { const b = document.createElement('button'); b.dataset.f = f; b.textContent = f ? f.replace(/\.[^.]+$/, '').replace(/_/g, ' ') : '🎹 Synth'; b.onclick = () => { ac(); setTrack(f); $('mp').classList.add('hide'); }; L.append(b); } setTrack(track); }
+fetch('tracks').then(r => r.json()).then(t => { TRACKS = t; buildTracks(); }).catch(buildTracks);
+$('mus').onclick = () => { ac(); $('mp').classList.toggle('hide'); };
+// ползунки громкости: музыка и эффекты/голос босса отдельно
+const vol = (id, get, set) => { const el = $(id); el.value = get() * 100; el.oninput = () => { ac(); set(el.value / 100); }; };
+vol('vm', () => mvol, v => { mvol = v; localStorage.pmv = v; if (MG) MG.gain.value = v * v; });
+vol('vs', () => svol, v => { svol = v; localStorage.psv = v; if (SFX) SFX.gain.value = v * v; });
 // ---------- Фоновая музыка: процедурный синтвейв (секвенсор на Web Audio) ----------
 const SCALE = [220, 261.63, 293.66, 329.63, 392, 440, 523.25], ARP = [0, 2, 4, 2, 5, 4, 2, 1], BAR = [0, 0, 5, 3];
 let mnext = 0, mstep = 0, noiseBuf;
@@ -44,7 +49,7 @@ function beep(f, d, type = 'sine', v = .08, sl = 0) {
   o.type = type; o.frequency.setValueAtTime(f, t);
   if (sl) o.frequency.exponentialRampToValueAtTime(Math.max(30, f + sl), t + d);
   a.gain.setValueAtTime(v, t); a.gain.exponentialRampToValueAtTime(.001, t + d);
-  o.connect(a); a.connect(OUT); o.start(t); o.stop(t + d);
+  o.connect(a); a.connect(SFX); o.start(t); o.stop(t + d);
 }
 const sfx = { roar: () => { beep(110, .9, 'sawtooth', .12, -70); beep(70, 1, 'square', .1, -30); }, warn: () => { beep(900, .12, 'square', .05); setTimeout(() => beep(900, .12, 'square', .05), 160); },
   laser: () => beep(1000, .5, 'sawtooth', .07, -800), boom: () => beep(120, .4, 'sine', .15, -90), zap: () => beep(600, .25, 'square', .08, -500), eat: () => beep(500 + Math.random() * 300, .08, 'sine', .04), dash: () => beep(300, .25, 'sawtooth', .05, 600),
@@ -58,44 +63,49 @@ function deathSnd() {
   if (!AC) return;
   for (const n of [MUS, TG]) n.gain.setTargetAtTime(.1, AC.currentTime, .1);
   setTimeout(() => { MUS.gain.setTargetAtTime(.5, AC.currentTime, .5); TG.gain.setTargetAtTime(.7, AC.currentTime, .5); }, 13000);
-  for (const [k, t] of [['d1', 0], ['d2', 6]]) setTimeout(() => { if (muted) return; const b = bsnd[k]; if (b) { const s = AC.createBufferSource(); s.buffer = b; s.connect(OUT); s.start(); } else { const a = new Audio('a/' + k + '.mp3'); a.play().catch(() => {}); } }, t * 1000);
+  for (const [k, t] of [['d1', 0], ['d2', 6]]) setTimeout(() => { if (muted) return; const b = bsnd[k]; if (b) { const s = AC.createBufferSource(); s.buffer = b; s.connect(SFX); s.start(); } else { const a = new Audio('a/' + k + '.mp3'); a.play().catch(() => {}); } }, t * 1000);
 }
 function bossSay(i, d) { if (!AC || muted) return; const b = bsnd[i];
-  if (!b) { try { const a = new Audio('a/s' + i + '.mp3'); a.volume = Math.max(.12, Math.min(1, 1.1 - d / 1500)); a.play().catch(() => {}); } catch {} return; } const s = AC.createBufferSource(), v = AC.createGain(); s.buffer = b; v.gain.value = Math.max(.12, Math.min(1, 1.1 - d / 1500)); s.connect(v); v.connect(OUT); s.start(); }
+  if (!b) { try { const a = new Audio('a/s' + i + '.mp3'); a.volume = Math.max(.12, Math.min(1, 1.1 - d / 1500)); a.play().catch(() => {}); } catch {} return; } const s = AC.createBufferSource(), v = AC.createGain(); s.buffer = b; v.gain.value = Math.max(.12, Math.min(1, 1.1 - d / 1500)); s.connect(v); v.connect(SFX); s.start(); }
 
 // ---------- Сеть ----------
 let mode = localStorage.pm === 'b' ? 'b' : 'f', bossI = null;
 const skins = {}, BIM = [1, 2, 3].map(i => { const im = new Image(); im.src = 'a/p' + i + '.jpg'; return im; }); let skin = localStorage.ps || '';
-let ws, myId = -1, snaps = [], food = [], R0 = 1800, zone = 1800, alive = false, shake = 0, parts = [], lastM = 20, last = {}, bph = false, lastLk = 0, bombs = [], bombsT = 0, rings = [], txts = [];
+let ws, myId = -1, snaps = [], food = [], R0 = 1800, zone = 1800, alive = false, shake = 0, parts = [], lastM = 20, last = {}, bph = false, lastLk = 0, bombs = [], bombsT = 0, rings = [], txts = [], off = null, jit = 0, pws = [], leaderId = -1;
+const EMO = ['👋', '😂', '😡', '🔥'], PUI = ['🛡', '⚡', '🧲', '💎'], PUC = ['#4df', '#ff0', '#f6c', '#6f8'];
 function connect(cb) {
   ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
   ws.onopen = cb;
   ws.onclose = () => { alive = false; snaps = []; show('menu'); };
   ws.onmessage = e => {
     let m; try { m = JSON.parse(e.data); } catch { return; }
-    if (m.t === 'w') { R0 = m.R; alive = true; snaps = []; bossI = null; $('bb').classList.toggle('hide', m.g !== 'boss'); }
+    if (m.t === 'w') { R0 = m.R; alive = true; snaps = []; bossI = null; off = null; jit = 0; $('bb').classList.toggle('hide', m.g !== 'boss'); }
     else if (m.t === 'b') { const d = Math.hypot(m.x - cx, m.y - cy); bossSay(m.s, d); if (d < 900) shake = Math.max(shake, 7); }
     else if (m.t === 's') onSnap(m);
     else if (m.t === 'bd') { deathSnd(); shake = 40; burst(m.x, m.y, 90, 0); burst(m.x, m.y, 60, 0); const f = $('flash'); f.style.transition = 'none'; f.style.opacity = .9; requestAnimationFrame(() => { f.style.transition = 'opacity 1.2s'; f.style.opacity = 0; });
       $('banner').textContent = '🎉'; $('banner').style.color = '#fff'; $('banner').classList.remove('hide'); setTimeout(() => $('banner').classList.add('hide'), 8000); }
-    else if (m.t === 'k') { sfx.kill(); shake = 14; burst(m.x, m.y, 30, 60); if (m.v) txts.push({ x: m.x + (Math.random() - .5) * 80, y: m.y - 90, s: '−' + m.v, l: 1 }); }
+    else if (m.t === 'pu') { beep(700, .12, 'sine', .08, 500); setTimeout(() => beep(1000, .12, 'sine', .08, 300), 90); rings.push({ x: cx, y: cy, l: 1, R: 140 }); }
+    else if (m.t === 'k') { sfx.kill(); shake = 14; burst(m.x, m.y, 30, 60);
+      if (m.c > 1) { const cb = $('combo'); cb.textContent = '⚔×' + m.c; cb.classList.remove('pop'); void cb.offsetWidth; cb.classList.add('pop'); for (let i = 0; i < Math.min(m.c, 4); i++) setTimeout(() => beep(500 + i * 150 + m.c * 30, .1, 'square', .06), i * 70); }
+      if (m.v) txts.push({ x: m.x + (Math.random() - .5) * 80, y: m.y - 90, s: '−' + m.v, l: 1 }); }
     else if (m.t === 'ph') { sfx.roar(); shake = 38; rings.push({ x: m.x, y: m.y, l: 1, R: 650 }); burst(m.x, m.y, 70, 0);
       const f = $('flash'); f.style.background = '#f24'; f.style.transition = 'none'; f.style.opacity = .8; requestAnimationFrame(() => { f.style.transition = 'opacity 1s'; f.style.opacity = 0; setTimeout(() => f.style.background = '#fff', 1100); });
       $('banner').textContent = '😈'; $('banner').style.color = '#f24'; $('banner').classList.remove('hide'); setTimeout(() => $('banner').classList.add('hide'), 2000); }
     else if (m.t === 'bm') { sfx.boom(); rings.push({ x: m.x, y: m.y, l: 1, R: 130 }); burst(m.x, m.y, 18, 20); if (Math.hypot(m.x - cx, m.y - cy) < 500) shake = Math.max(shake, 9); }
     else if (m.t === 'lh') { sfx.zap(); shake = 14; }
-    else if (m.t === 'd') { alive = false; sfx.die(); shake = 25; burst(m.x, m.y, 40, 0); $('ds').textContent = `⚖ ${last.m | 0}   ⚔ ${last.k}   🏆 ${last.rk}`; setTimeout(() => show('dead'), 700); }
+    else if (m.t === 'd') { alive = false; sfx.die(); shake = 25; burst(m.x, m.y, 40, 0); const mm = last.m | 0, best = +localStorage.pbest || 0; if (mm > best) localStorage.pbest = mm; $('ds').textContent = `⚖ ${mm}   ⚔ ${last.k}   🏆 ${last.rk}   🏅 ${Math.max(mm, best)}${mm > best ? ' ✨' : ''}`; setTimeout(() => show('dead'), 700); }
     else if (m.t === 'r') { $('banner').textContent = m.b ? '💀' : '👑'; $('banner').style.color = `hsl(${m.w},90%,60%)`; $('banner').classList.remove('hide'); setTimeout(() => $('banner').classList.add('hide'), 3000); }
   };
 }
 function onSnap(m) {
   const pm = new Map(m.p.map(p => [p[0], p])); myId = m.id;
-  snaps.push({ t: performance.now(), p: m.p, pm, bs: m.b });
+  { const o = performance.now() - m.ts; off = off === null || o < off ? o : off + .05; jit = jit * .9 + (o - off) * .1; }   // сдвиг часов: берём «самый быстрый» пакет
+  snaps.push({ t: m.ts, p: m.p, pm, bs: m.b });
   bph = !!(m.b && m.b[8] === 2); bombs = m.bo || []; bombsT = performance.now();
   if (m.b && m.b[10] !== lastLk) { lastLk = m.b[10]; if (lastLk === 1) sfx.warn(); else if (lastLk === 2) sfx.laser(); } if (!m.b) lastLk = 0;
   $('bb').classList.toggle('rage', bph); $('bb').firstElementChild.textContent = bph ? '😈' : '💀';
   if (m.b) $('bf').style.width = (m.b[3] * 100) + '%'; if (snaps.length > 20) snaps.shift();
-  food = m.f; zone = m.z;
+  food = m.f; zone = m.z; pws = m.pw || []; leaderId = m.lb.length ? m.lb[0][0] : -1;
   if (m.sk) for (const id in m.sk) { const im = new Image(); im.src = m.sk[id]; skins[id] = im; }
   const me = pm.get(myId); if (me) { if (me[3] > lastM + .4) sfx.eat(); lastM = me[3]; last = { m: me[3], k: m.k, rk: m.rk }; }
   $('tl').textContent = m.tl; $('mv').textContent = me ? me[3] | 0 : 0; $('kv').textContent = m.k; $('rv').textContent = m.rk;
@@ -114,9 +124,9 @@ function onSnap(m) {
 function interp(rt) {
   while (snaps.length > 2 && snaps[1].t <= rt) snaps.shift();
   const a = snaps[0], b = snaps[1]; if (!a) { bossI = null; return []; } if (!b) { bossI = a.bs; return a.p; }
-  const k = Math.max(0, Math.min(1.2, (rt - a.t) / (b.t - a.t)));
+  const k = Math.max(0, Math.min(1.25, (rt - a.t) / ((b.t - a.t) || 1)));
   bossI = a.bs && b.bs ? b.bs.map((v, i) => (i < 2 || i === 11) ? a.bs[i] + (v - a.bs[i]) * k : v) : b.bs;
-  return b.p.map(q => { const o = a.pm.get(q[0]); return o ? [q[0], o[1] + (q[1] - o[1]) * k, o[2] + (q[2] - o[2]) * k, o[3] + (q[3] - o[3]) * k, q[4], q[5], q[6]] : q; });
+  return b.p.map(q => { const o = a.pm.get(q[0]); return o ? [q[0], o[1] + (q[1] - o[1]) * k, o[2] + (q[2] - o[2]) * k, o[3] + (q[3] - o[3]) * k, q[4], q[5], q[6], q[7], q[8]] : q; });
 }
 
 // ---------- Управление (мышь / тач) ----------
@@ -125,7 +135,9 @@ const setAng = (x, y, ox, oy) => { if (Math.hypot(x - ox, y - oy) > 8) ang = Mat
 cv.addEventListener('pointermove', e => { if (e.pointerType === 'touch') { if (tOrigin) setAng(e.clientX, e.clientY, tOrigin[0], tOrigin[1]); } else setAng(e.clientX, e.clientY, innerWidth / 2, innerHeight / 2); });
 cv.addEventListener('pointerdown', e => { ac(); if (e.pointerType === 'touch') { tOrigin = [e.clientX, e.clientY]; } else dashReq = 1; });
 cv.addEventListener('pointerup', () => tOrigin = null);
-addEventListener('keydown', e => { if (e.code === 'Space') { e.preventDefault(); dashReq = 1; } });
+const emote = n => { if (alive && ws && ws.readyState === 1) ws.send(JSON.stringify({ t: 'e', e: n })); };
+document.querySelectorAll('#em button').forEach((b, i) => b.onclick = () => emote(i + 1));
+addEventListener('keydown', e => { if (e.code === 'Space') { e.preventDefault(); dashReq = 1; } else if (/^Digit[1-4]$/.test(e.code)) emote(+e.code.slice(5)); });
 $('dash').addEventListener('pointerdown', e => { e.stopPropagation(); dashReq = 1; });
 setInterval(() => { if (alive && ws.readyState === 1) { ws.send(JSON.stringify({ t: 'i', a: +ang.toFixed(3), d: dashReq })); if (dashReq) sfx.dash(); dashReq = 0; } }, 33);
 
@@ -149,6 +161,7 @@ $('skinx').onclick = () => { skin = ''; localStorage.removeItem('ps'); drawPrev(
 drawPrev();
 
 $('name').value = localStorage.pn || ''; $('playf').onclick = () => play('f'); $('playb').onclick = () => play('b'); $('again').onclick = () => play(mode); $('back').onclick = () => show('menu');
+$('share').onclick = async () => { const url = location.origin + location.pathname; try { if (navigator.share) await navigator.share({ title: 'Neon Pulse', text: `⚖ ${last.m | 0}  ⚔ ${last.k}`, url }); else { await navigator.clipboard.writeText(url); $('share').textContent = '✓'; setTimeout(() => $('share').textContent = '📤', 1500); } } catch {} };
 $('name').addEventListener('keydown', e => e.key === 'Enter' && play(mode));
 
 // ---------- Частицы ----------
@@ -171,9 +184,10 @@ function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(.05, (now - prev) / 1000); prev = now;
   g.fillStyle = '#07070f'; g.fillRect(0, 0, W, H);
-  const ps = interp(now - 100), me = ps.find(p => p[0] === myId);
+  const ps = interp(off === null ? 0 : now - off - Math.min(300, 85 + jit * 2.5)), me = ps.find(p => p[0] === myId);
   const fb = bossI && bossI[7] >= 0 && bossI[7] < 4500 ? bossI : null;   // во время смерти босса камера уезжает к нему
-  if (me || fb) { const tx = fb ? fb[0] : me[1], ty = fb ? fb[1] : me[2], tz = fb ? .5 : 1 / (1 + Math.sqrt(me[3]) * .03), kk = Math.min(1, dt * (fb ? 4 : 10));
+  if (me || fb) { const tx = fb ? fb[0] : me[1], ty = fb ? fb[1] : me[2], tz = Math.max(fb ? .5 : 1 / (1 + Math.sqrt(me[3]) * .03), Math.max(innerWidth, innerHeight) / 2200),   // экран не шире зоны, которую шлёт сервер
+      kk = Math.min(1, dt * (fb ? 4 : 10));
     cx += (tx - cx) * kk; cy += (ty - cy) * kk; cz += (tz - cz) * Math.min(1, dt * 3); }
   const z = Math.max(.3, cz) * dpr;
   shake *= Math.pow(.001, dt);
@@ -191,6 +205,8 @@ function frame(now) {
   g.globalCompositeOperation = 'lighter';
   for (const f of food) { g.fillStyle = `hsl(${(f[0] * 7 + f[1] * 3) % 360},100%,60%)`; g.beginPath(); g.arc(f[0], f[1], 3 + f[2] * 1.5, 0, 6.283); g.fill(); }
   g.globalCompositeOperation = 'source-over';
+  for (const u of pws) { const bob = Math.sin(now / 250 + u[0]) * 4; g.fillStyle = 'rgba(255,255,255,.12)'; g.beginPath(); g.arc(u[0], u[1], 22, 0, 6.283); g.fill();
+    g.strokeStyle = PUC[u[2]]; g.lineWidth = 3; g.beginPath(); g.arc(u[0], u[1], 22 + Math.sin(now / 150) * 2, 0, 6.283); g.stroke(); g.font = '26px system-ui'; g.textAlign = 'center'; g.fillText(PUI[u[2]], u[0], u[1] + 9 + bob); }
   // частицы
   for (let i = parts.length - 1; i >= 0; i--) { const p = parts[i]; p.x += p.vx * dt; p.y += p.vy * dt; p.l -= dt * 1.5; if (p.l <= 0) { parts.splice(i, 1); continue; }
     g.fillStyle = `hsla(${p.h},100%,60%,${p.l})`; g.beginPath(); g.arc(p.x, p.y, 4 * p.l, 0, 6.283); g.fill(); }
@@ -222,6 +238,12 @@ function frame(now) {
     if (sk && sk.complete && sk.naturalWidth) { g.save(); g.beginPath(); g.arc(p[1], p[2], r, 0, 6.283); g.clip(); g.drawImage(sk, p[1] - r, p[2] - r, r * 2, r * 2); g.restore(); }
     else { g.fillStyle = '#0006'; g.beginPath(); g.arc(p[1], p[2], r * .7, 0, 6.283); g.fill(); }
     if (p[0] === myId) { g.strokeStyle = '#fff'; g.lineWidth = 3; g.beginPath(); g.arc(p[1], p[2], r + 5, 0, 6.283); g.stroke(); }
+    const fx = p[7] | 0;
+    if (fx & 1) { g.strokeStyle = `rgba(80,220,255,${.5 + .3 * Math.sin(now / 90)})`; g.lineWidth = 5; g.beginPath(); g.arc(p[1], p[2], r + 11, 0, 6.283); g.stroke(); }
+    if ((fx & 2) && Math.random() < .7) parts.push({ x: p[1], y: p[2], vx: 0, vy: 0, l: .45, h: 55 });
+    if (fx & 4) { g.strokeStyle = 'rgba(255,60,200,.25)'; g.lineWidth = 2; g.beginPath(); g.arc(p[1], p[2], r + 163, 0, 6.283); g.stroke(); }
+    if (p[0] === leaderId) { g.font = '26px system-ui'; g.textAlign = 'center'; g.fillText('👑', p[1], p[2] - r - 24 + Math.sin(now / 200) * 3); }
+    if (p[8]) { g.font = '34px system-ui'; g.textAlign = 'center'; g.fillText(EMO[p[8] - 1], p[1] + r * .8, p[2] - r - 6 + Math.sin(now / 150) * 4); }
     if (p[6]) { g.fillStyle = '#fffc'; g.font = '14px system-ui'; g.textAlign = 'center'; g.fillText(p[6], p[1], p[2] - r - 8); }
   }
   for (let i = rings.length - 1; i >= 0; i--) { const r = rings[i]; r.l -= dt * 1.6; if (r.l <= 0) { rings.splice(i, 1); continue; }
@@ -233,6 +255,11 @@ function frame(now) {
     if (sx < 0 || sy < 0 || sx > W || sy > H) { const a = Math.atan2(sy - H / 2, sx - W / 2);
       g.save(); g.translate(Math.max(e, Math.min(W - e, sx)), Math.max(e, Math.min(H - e, sy))); g.rotate(a); g.fillStyle = '#f24'; g.shadowColor = '#f24'; g.shadowBlur = 15;
       g.beginPath(); g.moveTo(16 * dpr, 0); g.lineTo(-12 * dpr, -11 * dpr); g.lineTo(-12 * dpr, 11 * dpr); g.fill(); g.restore(); } }
+  if (alive) { const mr = 46 * dpr, mx = 14 * dpr + mr, my = 62 * dpr + mr, sc = mr / R0;   // мини-карта: арена, зона, игроки, босс
+    g.fillStyle = 'rgba(0,0,0,.45)'; g.beginPath(); g.arc(mx, my, mr, 0, 6.283); g.fill(); g.strokeStyle = 'rgba(255,255,255,.35)'; g.lineWidth = dpr; g.stroke();
+    g.strokeStyle = 'rgba(255,60,90,.9)'; g.beginPath(); g.arc(mx, my, zone * sc, 0, 6.283); g.stroke();
+    for (const p of ps) { g.fillStyle = p[0] === myId ? '#fff' : `hsl(${p[4]},90%,60%)`; g.beginPath(); g.arc(mx + p[1] * sc, my + p[2] * sc, (p[0] === myId ? 3.2 : 2) * dpr, 0, 6.283); g.fill(); }
+    if (bossI) { g.fillStyle = '#f24'; g.beginPath(); g.arc(mx + bossI[0] * sc, my + bossI[1] * sc, 4.5 * dpr, 0, 6.283); g.fill(); } }
   if (bph) { const gr = g.createRadialGradient(W / 2, H / 2, Math.min(W, H) * .35, W / 2, H / 2, Math.max(W, H) * .75); gr.addColorStop(0, 'rgba(255,0,40,0)'); gr.addColorStop(1, `rgba(255,0,40,${.28 + .12 * Math.sin(now / 200)})`); g.fillStyle = gr; g.fillRect(0, 0, W, H); }   // красная виньетка ярости
 }
 requestAnimationFrame(frame);
