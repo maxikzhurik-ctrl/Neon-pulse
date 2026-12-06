@@ -1,17 +1,44 @@
 // Neon Pulse — авторитарный сервер. Две комнаты: FFA и «все против босса».
 const http = require('http'), fs = require('fs'), path = require('path');
 const { WebSocketServer } = require('ws');
+const crypto = require('crypto');
 const PORT = process.env.PORT || 3000;
 const R0 = 1800, R1 = 450, ROUND = 180, FOOD = 260, TICK = 40, MAXP = 60, BOTS = 6, NSND = 11;
-const FILES = { '/': 'index.html', '/index.html': 'index.html', '/style.css': 'style.css', '/game.js': 'game.js' };
+const FILES = { '/': 'index.html', '/index.html': 'index.html', '/style.css': 'style.css', '/game.js': 'game.js', '/dig.js': 'dig.js' };
 const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.m4a': 'audio/mp4', '.wav': 'audio/wav', '.mp4': 'video/mp4', '.jpg': 'image/jpeg' };
 const AUD = /^\/a\/(boss\.mp4|s(?:[1-9]|1[01])\.mp3|d[12]\.mp3|p[1-3]\.jpg)$/;
 const mdir = path.join(__dirname, 'public', 'm');   // любые mp3/ogg/m4a/wav из public/m попадают в меню музыки сами
-const listTracks = () => { try { return fs.readdirSync(mdir).filter(f => /\.(mp3|ogg|m4a|wav)$/i.test(f)).sort(); } catch { return []; } };
+// список треков без дублей: одинаковые по содержимому файлы (например, старые m1.mp3 рядом с новыми названиями) показываем один раз
+let tcache = { key: '', list: [] };
+const listTracks = () => { try {
+  const fl = fs.readdirSync(mdir).filter(f => /\.(mp3|ogg|m4a|wav)$/i.test(f)).sort();
+  const key = fl.map(f => { const st = fs.statSync(path.join(mdir, f)); return f + st.size + st.mtimeMs; }).join('|');
+  if (tcache.key === key) return tcache.list;
+  const seen = new Map(), legacy = f => /^m\d+\.\w+$/i.test(f);
+  for (const f of fl) { const h = crypto.createHash('md5').update(fs.readFileSync(path.join(mdir, f))).digest('hex'), cur = seen.get(h); if (!cur || (legacy(cur) && !legacy(f))) seen.set(h, f); }
+  tcache = { key, list: [...seen.values()].sort() }; return tcache.list;
+} catch { return []; } };
+// «Копатель»: лучшие результаты в памяти (сбрасываются при перезапуске сервера)
+const top = new Map(), lastPost = new Map();
+const topArr = () => [...top.values()].sort((a, b) => b.s - a.s).slice(0, 5).map(o => [o.n, o.d, o.g]);
 
 const srv = http.createServer((q, r) => {
   const u = q.url.split('?')[0];
   if (u === '/health') { r.writeHead(200); return r.end('ok'); }
+  if (u === '/top') { r.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return r.end(JSON.stringify(topArr())); }
+  if (u === '/score' && q.method === 'POST') {
+    const ip = String(q.headers['x-forwarded-for'] || q.socket.remoteAddress).split(',')[0].trim(), now = Date.now();
+    if (now - (lastPost.get(ip) || 0) < 4000) { r.writeHead(429); return r.end(); }
+    lastPost.set(ip, now); if (lastPost.size > 5000) lastPost.clear();
+    let b = ''; q.on('data', c => { b += c; if (b.length > 400) q.destroy(); });
+    q.on('end', () => { try {
+      const j = JSON.parse(b), d = j.d | 0, g = j.g | 0, secs = +j.s, n = String(j.n || '').replace(/[^\p{L}\p{N} _-]/gu, '').trim().slice(0, 12) || 'P';
+      if (!(d >= 0 && d <= 3000 && g >= 0 && g <= d * 7 && secs > 0 && d <= secs * 5 + 3)) { r.writeHead(400); return r.end(); }   // отсев явных подделок
+      const s = d * 10 + g * 25, k = n.toLowerCase(), cur = top.get(k); if (!cur || s > cur.s) top.set(k, { n, d, g, s });
+      if (top.size > 300) { const keep = [...top.entries()].sort((a, b) => b[1].s - a[1].s).slice(0, 100); top.clear(); keep.forEach(([k2, v]) => top.set(k2, v)); }
+      r.writeHead(200, { 'Content-Type': 'application/json' }); r.end(JSON.stringify(topArr()));
+    } catch { r.writeHead(400); r.end(); } });
+    return; }
   if (u === '/tracks') { r.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); return r.end(JSON.stringify(listTracks())); }
   let f = FILES[u] || (AUD.test(u) ? u.slice(1) : null);
   if (!f && u.startsWith('/m/')) { let n = ''; try { n = decodeURIComponent(u.slice(3)); } catch {} if (listTracks().includes(n)) f = 'm/' + n; }
@@ -233,8 +260,8 @@ process.on('uncaughtException', e => console.error(e));
 process.on('unhandledRejection', e => console.error(e));
 for (const r of Object.values(rooms)) { setInterval(safe(r.tick), 1000 / TICK); }
 // диагностика: сразу видно, если какие-то файлы не попали в деплой
-const NEED = ['public/index.html', 'public/style.css', 'public/game.js', 'public/a/boss.mp4', 'public/a/d1.mp3', 'public/a/d2.mp3', 'public/a/p1.jpg', 'public/a/p2.jpg', 'public/a/p3.jpg']
+const NEED = ['public/index.html', 'public/style.css', 'public/game.js', 'public/dig.js', 'public/a/boss.mp4', 'public/a/d1.mp3', 'public/a/d2.mp3', 'public/a/p1.jpg', 'public/a/p2.jpg', 'public/a/p3.jpg']
   .concat(Array.from({ length: NSND }, (_, i) => `public/a/s${i + 1}.mp3`), []);
 const miss = NEED.filter(f => !fs.existsSync(path.join(__dirname, f)));
 console.log(miss.length ? 'MISSING FILES: ' + miss.join(', ') : 'assets ok', '| bot skins:', Object.values(BSK).flat().length, '| tracks:', listTracks().length);
-srv.listen(PORT, () => console.log('Neon Pulse v8 on :' + PORT));
+srv.listen(PORT, () => console.log('Neon Pulse v9 on :' + PORT));

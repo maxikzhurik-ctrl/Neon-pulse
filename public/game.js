@@ -8,16 +8,19 @@ addEventListener('resize', rs); rs();
 let AC, OUT, MUS, TG, MG, SFX, mus, muted = localStorage.pmu === '1', track = localStorage.ptn || '', mvol = localStorage.pmv ? +localStorage.pmv : .7, svol = localStorage.psv ? +localStorage.psv : .8;
 const ac = () => {
   if (!AC) { AC = new (window.AudioContext || window.webkitAudioContext)(); OUT = AC.createGain(); OUT.gain.value = muted ? 0 : 1; OUT.connect(AC.destination); MG = AC.createGain(); MG.gain.value = mvol * mvol; MG.connect(OUT); SFX = AC.createGain(); SFX.gain.value = svol * svol; SFX.connect(OUT); MUS = AC.createGain(); MUS.gain.value = .5; MUS.connect(MG); startMusic();
-    TG = AC.createGain(); TG.gain.value = .7; TG.connect(MG); mus = new Audio(); mus.loop = true; mus.onerror = () => { $('mus').textContent = '⚠'; }; AC.createMediaElementSource(mus).connect(TG); setTrack(track); }
+    TG = AC.createGain(); TG.gain.value = .7; TG.connect(MG); mus = new Audio(); mus.loop = pmode === 'o'; mus.onended = () => { if (pmode === 's' && track) nextTrack(); }; mus.onerror = () => { $('mus').textContent = '⚠'; }; AC.createMediaElementSource(mus).connect(TG); setTrack(track); }
   if (AC.state === 'suspended') AC.resume();
 };
 document.addEventListener('visibilitychange', () => { if (!AC) return; if (document.hidden) { AC.suspend(); mus.pause(); } else { AC.resume(); if (track) mus.play().catch(() => {}); } });
 $('mute').textContent = muted ? '🔇' : '🔊';
 $('mute').onclick = () => { ac(); muted = !muted; localStorage.pmu = muted ? '1' : '0'; OUT.gain.value = muted ? 0 : 1; $('mute').textContent = muted ? '🔇' : '🔊'; };
 // ---------- Выбор музыки: 🎹 синтвейв или любые треки из public/m (список приходит с сервера) ----------
-let TRACKS = [];
-function setTrack(name) { track = name; localStorage.ptn = name; $('mus').textContent = '🎵'; if (mus) { if (name) { mus.src = 'm/' + encodeURIComponent(name); mus.play().catch(() => {}); } else mus.pause(); } document.querySelectorAll('#ml button').forEach(b => b.classList.toggle('on', b.dataset.f === name)); }
-function buildTracks() { const L = $('ml'); L.textContent = ''; for (const f of [''].concat(TRACKS)) { const b = document.createElement('button'); b.dataset.f = f; b.textContent = f ? f.replace(/\.[^.]+$/, '').replace(/_/g, ' ') : '🎹 Synth'; b.onclick = () => { ac(); setTrack(f); $('mp').classList.add('hide'); }; L.append(b); } setTrack(track); }
+let TRACKS = [], pmode = localStorage.pmm || 's', bag = [];   // s — по кругу вперемешку без повторов, o — один трек в цикле
+function nextTrack() { if (!TRACKS.length) return; if (!bag.length) bag = TRACKS.filter(t => t !== track).sort(() => Math.random() - .5); setTrack(bag.pop()); }
+$('pm').textContent = pmode === 's' ? '🔀' : '🔂';
+$('pm').onclick = () => { pmode = pmode === 's' ? 'o' : 's'; localStorage.pmm = pmode; if (mus) mus.loop = pmode === 'o'; $('pm').textContent = pmode === 's' ? '🔀' : '🔂'; };
+function setTrack(name, temp) { track = name; if (!temp) localStorage.ptn = name; $('mus').textContent = '🎵'; if (mus) { if (name) { mus.src = 'm/' + encodeURIComponent(name); mus.play().catch(() => {}); } else mus.pause(); } document.querySelectorAll('#ml button').forEach(b => b.classList.toggle('on', b.dataset.f === name)); }
+function buildTracks() { const L = $('ml'); L.textContent = ''; for (const f of [''].concat(TRACKS)) { const b = document.createElement('button'); b.dataset.f = f; b.textContent = f ? f.replace(/\.[^.]+$/, '').replace(/_/g, ' ') : '🎹 Synth'; b.onclick = () => { ac(); bag = []; mini.prevTrack = null; setTrack(f); $('mp').classList.add('hide'); }; L.append(b); } setTrack(track); }
 fetch('tracks').then(r => r.json()).then(t => { TRACKS = t; buildTracks(); }).catch(buildTracks);
 $('mus').onclick = () => { ac(); $('mp').classList.toggle('hide'); };
 // ползунки громкости: музыка и эффекты/голос босса отдельно
@@ -69,7 +72,7 @@ function bossSay(i, d) { if (!AC || muted) return; const b = bsnd[i];
   if (!b) { try { const a = new Audio('a/s' + i + '.mp3'); a.volume = Math.max(.12, Math.min(1, 1.1 - d / 1500)); a.play().catch(() => {}); } catch {} return; } const s = AC.createBufferSource(), v = AC.createGain(); s.buffer = b; v.gain.value = Math.max(.12, Math.min(1, 1.1 - d / 1500)); s.connect(v); v.connect(SFX); s.start(); }
 
 // ---------- Сеть ----------
-let mode = localStorage.pm === 'b' ? 'b' : 'f', bossI = null;
+let mode = ['b', 'm'].includes(localStorage.pm) ? localStorage.pm : 'f', bossI = null;
 const skins = {}, BIM = [1, 2, 3].map(i => { const im = new Image(); im.src = 'a/p' + i + '.jpg'; return im; }); let skin = localStorage.ps || '';
 let ws, myId = -1, snaps = [], food = [], R0 = 1800, zone = 1800, alive = false, shake = 0, parts = [], lastM = 20, last = {}, bph = false, lastLk = 0, bombs = [], bombsT = 0, rings = [], txts = [], off = null, jit = 0, pws = [], leaderId = -1;
 const EMO = ['👋', '😂', '😡', '🔥'], PUI = ['🛡', '⚡', '🧲', '💎'], PUC = ['#4df', '#ff0', '#f6c', '#6f8'];
@@ -142,9 +145,11 @@ $('dash').addEventListener('pointerdown', e => { e.stopPropagation(); dashReq = 
 setInterval(() => { if (alive && ws.readyState === 1) { ws.send(JSON.stringify({ t: 'i', a: +ang.toFixed(3), d: dashReq })); if (dashReq) sfx.dash(); dashReq = 0; } }, 33);
 
 // ---------- UI ----------
-function show(id) { $('menu').classList.add('hide'); $('dead').classList.add('hide'); $('hud').classList.add('hide'); if (id) $(id).classList.remove('hide'); if (!id) $('hud').classList.remove('hide'); }
+function show(id) { if (id === 'menu') stopMini(); $('menu').classList.add('hide'); $('dead').classList.add('hide'); $('hud').classList.add('hide'); if (id) $(id).classList.remove('hide'); if (!id) $('hud').classList.remove('hide'); }
 function play(g) {
-  mode = g === 'b' ? 'b' : 'f'; ac(); loadBoss(); localStorage.pn = $('name').value; localStorage.pm = mode; show(null);
+  mode = g === 'b' ? 'b' : g === 'm' ? 'm' : 'f'; ac(); loadBoss(); localStorage.pn = $('name').value; localStorage.pm = mode; show(null); $('mp').classList.add('hide');
+  if (mode === 'm') { if (ws) { ws.onclose = null; try { ws.close(); } catch {} ws = null; } alive = false; $('hud').classList.add('hide'); startMini(); return; }
+  stopMini();
   if (mode === 'b') $('bv').play().catch(() => {});
   const go = () => ws.send(JSON.stringify({ t: 'j', n: $('name').value, s: skin || undefined, g: mode }));
   if (ws && ws.readyState === 1) go(); else if (ws && ws.readyState === 0) ws.addEventListener('open', go, { once: true }); else connect(go);
@@ -160,12 +165,97 @@ $('file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if
 $('skinx').onclick = () => { skin = ''; localStorage.removeItem('ps'); drawPrev(); };
 drawPrev();
 
-$('name').value = localStorage.pn || ''; $('playf').onclick = () => play('f'); $('playb').onclick = () => play('b'); $('again').onclick = () => play(mode); $('back').onclick = () => show('menu');
-$('share').onclick = async () => { const url = location.origin + location.pathname; try { if (navigator.share) await navigator.share({ title: 'Neon Pulse', text: `⚖ ${last.m | 0}  ⚔ ${last.k}`, url }); else { await navigator.clipboard.writeText(url); $('share').textContent = '✓'; setTimeout(() => $('share').textContent = '📤', 1500); } } catch {} };
+$('name').value = localStorage.pn || ''; $('playf').onclick = () => play('f'); $('playb').onclick = () => play('b'); $('playm').onclick = () => play('m'); $('again').onclick = () => play(mode); $('back').onclick = () => show('menu');
+$('share').onclick = async () => { const url = location.origin + location.pathname; try { if (navigator.share) await navigator.share({ title: 'Neon Pulse', text: mode === 'm' && mini.s ? `⬇ ${mini.s.depth}  💎 ${mini.s.gems}` : `⚖ ${last.m | 0}  ⚔ ${last.k}`, url }); else { await navigator.clipboard.writeText(url); $('share').textContent = '✓'; setTimeout(() => $('share').textContent = '📤', 1500); } } catch {} };
 $('name').addEventListener('keydown', e => e.key === 'Enter' && play(mode));
 
 // ---------- Частицы ----------
 function burst(x, y, n, h) { for (let i = 0; i < n; i++) { const a = Math.random() * 6.28, s = 80 + Math.random() * 300; parts.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, l: 1, h: h || Math.random() * 360 }); } }
+
+// ---------- Мини-игра ⛏ «Копатель»: логика в dig.js, здесь экран, ввод и звук ----------
+const mini = { on: false, s: null, pr: 0, cx: 3, parts: [], shake: 0, kl: 0, kr: 0, ptr: 0, msg: 0, msgT: 0, hint: 0, over: 0, prevTrack: null, sk: null, warn: 0 };
+const mdir = () => (mini.kr - mini.kl) || mini.ptr;
+addEventListener('keydown', e => { if (!mini.on) return; if (e.code === 'ArrowLeft' || e.code === 'KeyA') mini.kl = 1; else if (e.code === 'ArrowRight' || e.code === 'KeyD') mini.kr = 1; });
+addEventListener('keyup', e => { if (e.code === 'ArrowLeft' || e.code === 'KeyA') mini.kl = 0; else if (e.code === 'ArrowRight' || e.code === 'KeyD') mini.kr = 0; });
+const mptr = e => { if (mini.on) mini.ptr = e.clientX < innerWidth / 2 ? -1 : 1; };
+cv.addEventListener('pointerdown', mptr); cv.addEventListener('pointermove', e => { if (mini.ptr) mptr(e); });
+addEventListener('pointerup', () => mini.ptr = 0); addEventListener('pointercancel', () => mini.ptr = 0);
+function startMini() {
+  Object.assign(mini, { on: true, s: Dig(), pr: 0, cx: 3, parts: [], shake: 0, msgT: 0, hint: 6, over: 0, sk: null });
+  $('top').textContent = '';
+  if (skin) { mini.sk = new Image(); mini.sk.src = skin; }
+  const k = TRACKS.find(t => /копаю/i.test(t)); if (k && track !== k) { mini.prevTrack = track; setTrack(k, true); }   // тематический трек
+}
+function stopMini() { if (!mini.on) return; mini.on = false; if (mini.prevTrack !== null) { setTrack(mini.prevTrack, true); mini.prevTrack = null; } }
+function mfx(r, c, n, col, sp) { for (let i = 0; i < n; i++) { const a = Math.random() * 6.283, v = (sp || 3) * (.3 + Math.random()); mini.parts.push({ r: r + .5, c: c + .5, vr: Math.sin(a) * v, vc: Math.cos(a) * v, l: 1, col }); } }
+function mEvent(e) {
+  const k = e[0];
+  if (k === 'hit') { beep(100 + Math.random() * 50, .05, 'square', .035); mfx(e[1], e[2], 2, e[3] === 2 ? '#9ab' : '#a8f', 2); }
+  else if (k === 'gem') { beep(900, .1, 'sine', .08, 500); setTimeout(() => beep(1300, .15, 'sine', .07, 300), 70); mfx(e[1], e[2], 14, '#5ef', 5); mini.shake = 3; }
+  else if (k === 'air') { beep(450, .3, 'sine', .08, 500); mfx(e[1], e[2], 12, '#9ff', 4); }
+  else if (k === 'lava') { beep(90, .45, 'sawtooth', .12, -40); mfx(e[1], e[2], 22, '#f80', 6); mini.shake = 16; }
+  else if (k === 'mile') { for (let i = 0; i < 4; i++) setTimeout(() => beep(500 + i * 160, .12, 'square', .06), i * 80); mini.msg = e[1]; mini.msgT = 1.4; mini.shake = 8; }
+  else if (k === 'over') { sfx.die(); mini.over = 1; mini.shake = 14; setTimeout(finishMini, 900); }
+}
+function finishMini() {
+  const s = mini.s; if (!mini.on) return;
+  const best = +localStorage.dbest || 0, sc = s.score(); if (sc > best) localStorage.dbest = sc;
+  $('ds').textContent = `⬇ ${s.depth}   💎 ${s.gems}   ⭐ ${sc}   🏅 ${Math.max(sc, best)}${sc > best ? ' ✨' : ''}`;
+  show('dead');
+  fetch('score', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ n: $('name').value, d: s.depth, g: s.gems, s: +s.t.toFixed(1) }) })
+    .then(r => r.json()).then(t => { const L = $('top'); L.textContent = ''; t.forEach(([n, d, gm], i) => { const row = document.createElement('div'); row.textContent = `${['🥇', '🥈', '🥉', '4', '5'][i]}  ${n}  ⭐ ${d * 10 + gm * 25}`; L.append(row); }); }).catch(() => {});
+}
+function drawMini(dt, now) {
+  const s = mini.s, C = s.C, cs = Math.floor(Math.min(W / C, 72 * dpr)), x0 = (W - C * cs) / 2;
+  s.update(dt, mini.over ? 0 : mdir());
+  for (const e of s.ev.splice(0)) mEvent(e);
+  mini.pr += (s.r - mini.pr) * Math.min(1, dt * 18); mini.cx += (s.c - mini.cx) * Math.min(1, dt * 20);
+  mini.shake *= Math.pow(.001, dt); mini.hint -= dt; mini.msgT -= dt;
+  const oy = H * .36 - mini.pr * cs, px = x0 + (mini.cx + .5) * cs, py = oy + (mini.pr + .5) * cs;
+  if (s.ox < 25 && !s.over) { mini.warn -= dt; if (mini.warn <= 0) { mini.warn = .55; beep(320, .08, 'square', .04); } }
+  g.fillStyle = '#07070f'; g.fillRect(0, 0, W, H);
+  g.save(); g.translate((Math.random() - .5) * mini.shake * dpr, (Math.random() - .5) * mini.shake * dpr);
+  if (oy > 0) { const gr = g.createLinearGradient(0, 0, 0, oy); gr.addColorStop(0, '#16163a'); gr.addColorStop(1, '#3a2060'); g.fillStyle = gr; g.fillRect(0, 0, W, oy); }   // небо над поверхностью
+  const r0 = Math.max(0, Math.floor(-oy / cs) - 1), r1 = Math.ceil((H - oy) / cs) + 1;
+  for (let r = r0; r <= r1; r++) { const row = s.row(r), y = oy + r * cs;
+    for (let c = 0; c < C; c++) { const x = x0 + c * cs, ty = row.t[c];
+      if (ty === 0) { g.fillStyle = (r + c) % 2 ? '#0d0d1a' : '#0a0a15'; g.fillRect(x, y, cs, cs); continue; }
+      const gap = Math.max(1, cs * .04), hue = (265 + r * 1.3) % 360, mx = x + cs / 2, my = y + cs / 2;
+      g.fillStyle = ty === 2 ? '#39465f' : ty === 5 ? `rgb(220,${70 + Math.sin(now / 200 + c) * 30 | 0},20)` : `hsl(${hue},38%,${(r + c) % 2 ? 22 : 20}%)`;
+      g.fillRect(x + gap, y + gap, cs - 2 * gap, cs - 2 * gap);
+      g.fillStyle = 'rgba(255,255,255,.07)'; g.fillRect(x + gap, y + gap, cs - 2 * gap, cs * .12);
+      if (ty === 2 && row.h[c] < 3) { g.strokeStyle = 'rgba(0,0,0,.55)'; g.lineWidth = 2 * dpr; g.beginPath();
+        for (let i = 0; i < 3 - row.h[c]; i++) { g.moveTo(x + cs * (.2 + i * .25), y + gap); g.lineTo(x + cs * (.35 + i * .2), my); g.lineTo(x + cs * (.25 + i * .25), y + cs - gap); } g.stroke(); }
+      else if (ty === 3) { const q = cs * .27; g.fillStyle = (r * 7 + c) % 2 ? '#5ef' : '#f6d'; g.shadowColor = g.fillStyle; g.shadowBlur = 10 * dpr; g.beginPath(); g.moveTo(mx, my - q); g.lineTo(mx + q, my); g.lineTo(mx, my + q); g.lineTo(mx - q, my); g.closePath(); g.fill(); g.shadowBlur = 0; }
+      else if (ty === 4) { g.fillStyle = 'rgba(120,255,255,.25)'; g.strokeStyle = '#6ff'; g.lineWidth = 3 * dpr; g.beginPath(); g.arc(mx, my, cs * .26 + Math.sin(now / 200 + c) * cs * .02, 0, 6.283); g.fill(); g.stroke(); g.fillStyle = 'rgba(255,255,255,.55)'; g.beginPath(); g.arc(mx - cs * .08, my - cs * .09, cs * .05, 0, 6.283); g.fill(); }
+      if (s.tgt && s.tgt.r === r && s.tgt.c === c) { g.fillStyle = `rgba(255,255,255,${.28 * Math.min(1, s.prog / .22)})`; g.fillRect(x + gap, y + gap, cs - 2 * gap, cs - 2 * gap); }
+    } }
+  for (let i = mini.parts.length - 1; i >= 0; i--) { const p = mini.parts[i]; p.r += p.vr * dt; p.c += p.vc * dt; p.vr += 9 * dt; p.l -= dt * 1.8; if (p.l <= 0) { mini.parts.splice(i, 1); continue; }
+    g.globalAlpha = p.l; g.fillStyle = p.col; g.fillRect(x0 + p.c * cs - 2, oy + p.r * cs - 2, 4 * dpr, 4 * dpr); } g.globalAlpha = 1;
+  // шахтёр с буром
+  const rr = cs * .36, dx = s.tgt ? s.tgt.c - s.c : 0, dy = s.tgt ? s.tgt.r - s.r : 1, jit = s.tgt ? Math.sin(now / 25) * cs * .03 : 0;
+  g.save(); g.translate(px + jit, py);
+  g.fillStyle = '#aab'; g.beginPath(); g.moveTo(dx * cs * .62, dy * cs * .62); g.lineTo(-dy * cs * .16 + dx * cs * .3, dx * cs * .16 + dy * cs * .3); g.lineTo(dy * cs * .16 + dx * cs * .3, -dx * cs * .16 + dy * cs * .3); g.closePath(); g.fill();
+  if (mini.sk && mini.sk.complete && mini.sk.naturalWidth) { g.save(); g.beginPath(); g.arc(0, 0, rr, 0, 6.283); g.clip(); g.drawImage(mini.sk, -rr, -rr, rr * 2, rr * 2); g.restore(); }
+  else { g.fillStyle = '#fb3'; g.beginPath(); g.arc(0, 0, rr, 0, 6.283); g.fill(); }
+  g.strokeStyle = '#fff'; g.lineWidth = 3 * dpr; g.beginPath(); g.arc(0, 0, rr, 0, 6.283); g.stroke();
+  g.fillStyle = '#ff6'; g.beginPath(); g.arc(0, -rr * 1.05, cs * .07, 0, 6.283); g.fill();   // шахтёрская лампа
+  g.restore();
+  // темнота: чем глубже, тем уже круг света
+  const lr = cs * (5.2 - Math.min(2.2, s.r / 90)), dk = Math.min(.93, .3 + s.r / 220), dg = g.createRadialGradient(px, py, cs * 1.1, px, py, lr);
+  dg.addColorStop(0, 'rgba(4,4,10,0)'); dg.addColorStop(1, `rgba(4,4,10,${dk})`); g.fillStyle = dg; g.fillRect(-30, -30, W + 60, H + 60);
+  g.restore();
+  // HUD: кислород, глубина, самоцветы
+  const bx = 124 * dpr, bw = W - bx - 16 * dpr, by = 16 * dpr, bh = 12 * dpr;
+  g.fillStyle = 'rgba(255,255,255,.16)'; g.fillRect(bx, by, bw, bh);
+  g.fillStyle = s.ox < 25 ? (Math.sin(now / 90) > 0 ? '#f33' : '#f99') : '#4ef'; g.fillRect(bx, by, bw * s.ox / 100, bh);
+  g.strokeStyle = '#4ef'; g.lineWidth = 2 * dpr; g.beginPath(); g.arc(bx - 14 * dpr, by + bh / 2, 7 * dpr, 0, 6.283); g.stroke();
+  const tx = (t, x, y) => { g.lineJoin = 'round'; g.lineWidth = 5 * dpr; g.strokeStyle = 'rgba(0,0,0,.7)'; g.strokeText(t, x, y); g.fillText(t, x, y); };   // обводка, чтобы цифры читались на любом фоне
+  g.fillStyle = '#fff'; g.textAlign = 'center'; g.font = `bold ${30 * dpr}px system-ui`; tx('⬇ ' + s.depth, W / 2, by + 52 * dpr);
+  g.textAlign = 'right'; g.font = `bold ${22 * dpr}px system-ui`; tx('💎 ' + s.gems, W - 14 * dpr, by + 50 * dpr);
+  if (mini.msgT > 0) { g.globalAlpha = Math.min(1, mini.msgT); g.textAlign = 'center'; g.font = `bold ${64 * dpr}px system-ui`; g.fillStyle = '#ff0'; g.fillText('⬇ ' + mini.msg, W / 2, H * .62 - (1.4 - mini.msgT) * 30 * dpr); g.globalAlpha = 1; }
+  if (mini.hint > 0 && !s.over) { g.globalAlpha = Math.min(.5, mini.hint); g.font = `${48 * dpr}px system-ui`; g.fillStyle = '#fff'; g.textAlign = 'left'; g.fillText('◀', 18 * dpr, H * .6); g.textAlign = 'right'; g.fillText('▶', W - 18 * dpr, H * .6); g.globalAlpha = 1; }
+}
 
 // Лицо босса: видео (фаза 1) или одна из картинок с глитчем (фаза 2)
 function face(bx, by, R, ph, bk) {
@@ -183,6 +273,7 @@ let cx = 0, cy = 0, cz = 1, prev = performance.now();
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(.05, (now - prev) / 1000); prev = now;
+  if (mini.on) { drawMini(dt, now); return; }
   g.fillStyle = '#07070f'; g.fillRect(0, 0, W, H);
   const ps = interp(off === null ? 0 : now - off - Math.min(300, 85 + jit * 2.5)), me = ps.find(p => p[0] === myId);
   const fb = bossI && bossI[7] >= 0 && bossI[7] < 4500 ? bossI : null;   // во время смерти босса камера уезжает к нему
