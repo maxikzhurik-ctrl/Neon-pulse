@@ -3,7 +3,7 @@ const http = require('http'), fs = require('fs'), path = require('path');
 const { WebSocketServer } = require('ws');
 const crypto = require('crypto');
 const PORT = process.env.PORT || 3000;
-const R0 = 1800, R1 = 450, ROUND = 180, FOOD = 260, TICK = 40, MAXP = 60, BOTS = 6, NSND = 11;
+const R0 = 1800, R1 = 450, ROUND = 180, FOOD = 260, TICK = 40, MAXP = 60, MAXS = 400, BOTS = 6, NSND = 11;
 const FILES = { '/': 'index.html', '/index.html': 'index.html', '/style.css': 'style.css', '/game.js': 'game.js', '/dig.js': 'dig.js' };
 const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.m4a': 'audio/mp4', '.wav': 'audio/wav', '.mp4': 'video/mp4', '.jpg': 'image/jpeg' };
 const AUD = /^\/a\/(boss\.mp4|s(?:[1-9]|1[01])\.mp3|d[12]\.mp3|p[1-3]\.jpg)$/;
@@ -67,6 +67,61 @@ function okSkin(s) { // только маленький валидный JPEG; �
 }
 
 // Скины ботов: skins/*.jpg (c1..c6 — одна группа, остальные по одной), берём случайную группу, потом случайный файл
+// ================= Друзья: у каждого игрока свой ID, дружба — по взаимному согласию =================
+// ID и секрет генерирует браузер. Сервер запоминает хэш секрета (чужой ID занять нельзя), списки друзей и заявки.
+const ID_RE = /^NP-[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{6}$/;
+const DATA = process.env.DATA_FILE || path.join(__dirname, 'data.json');
+const claims = new Map(), known = new Map(), reqs = new Map();   // id→хэш секрета · id→{n,fr,out,ws} · 'a>b'→{from,to,t}
+const hsh = k => crypto.createHash('sha256').update(String(k)).digest('hex');
+const nm = s => String(s || '').replace(/[^\p{L}\p{N} _-]/gu, '').trim().slice(0, 12);
+const idList = a => Array.isArray(a) ? [...new Set(a.filter(x => typeof x === 'string' && ID_RE.test(x)))].slice(0, 100) : [];
+const live = id => { const u = known.get(id); return u && u.ws && u.ws.readyState === 1 ? u : null; };
+const modeOf = ws => ws.p && ws.room ? ws.room.mode : ws.mini ? 'm' : '';
+const likes = (u, id) => !!u && (u.fr.has(id) || u.out.has(id));   // «они согласны»: уже друг или сами отправили заявку
+let dirty = false, pend = new Set();
+const mark = id => { if (id) pend.add(id); };
+function presence(id) {   // кто из моих друзей онлайн и во что играет (только при взаимности)
+  const u = live(id); if (!u) return;
+  const rows = [], mf = new Set();
+  for (const x of new Set([...u.fr, ...u.out])) {
+    const o = known.get(x), ok = likes(o, id), on = ok && !!live(x);
+    rows.push([x, ok ? o.n : '', on ? 1 : 0, on ? modeOf(o.ws) : '', ok ? 1 : 0]);
+    if (ok && u.fr.has(x)) mf.add(x);
+  }
+  u.ws.mf = mf; send(u.ws, { t: 'pr', l: rows });
+}
+function inbox(id) {
+  const u = live(id); if (!u) return; const l = [];
+  for (const r of reqs.values()) if (r.to === id) { const f = known.get(r.from); l.push([r.from, f ? f.n : '']); }
+  send(u.ws, { t: 'rq', l });
+}
+function flush() {
+  if (!pend.size) return; const ids = [...pend], todo = new Set(ids); pend = new Set();
+  for (const [wid, w] of known) if (w.ws) for (const id of ids) if (w.fr.has(id) || w.out.has(id)) { todo.add(wid); break; }
+  for (const id of todo) presence(id);
+}
+function setLists(u, id, f, o) {
+  const before = new Set(u.fr);
+  u.fr = new Set(idList(f).filter(x => x !== id)); u.out = new Set(idList(o).filter(x => x !== id && !u.fr.has(x)));
+  for (const k of [...reqs.keys()]) { const r = reqs.get(k); if (r.from === id && !u.out.has(r.to)) reqs.delete(k); }   // отменённые заявки
+  for (const to of u.out) { const k = id + '>' + to; if (!reqs.has(k)) { reqs.set(k, { from: id, to, t: Date.now() }); mark(to); inbox(to); } }   // новые
+  for (const x of u.fr) { const k = x + '>' + id; if (reqs.has(k)) { reqs.delete(k); const a = live(x); if (a) send(a.ws, { t: 'fa', id, n: u.n }); mark(x); } }   // принятые
+  for (const x of before) if (!u.fr.has(x)) { const o2 = live(x); if (o2) send(o2.ws, { t: 'uf', id }); mark(x); }   // удалён из друзей
+  mark(id); inbox(id); dirty = true;
+}
+try { const d = JSON.parse(fs.readFileSync(DATA, 'utf8'));
+  for (const [k, v] of Object.entries(d.claims || {})) claims.set(k, v);
+  for (const [k, v] of Object.entries(d.known || {})) known.set(k, { n: v.n || '', fr: new Set(v.fr || []), out: new Set(v.out || []), ws: null });
+  for (const r of d.reqs || []) reqs.set(r.from + '>' + r.to, r); } catch {}
+setInterval(flush, 400);
+setInterval(() => {   // сохранение на диск (на бесплатном Render диск не постоянный — после перезапуска всё обнулится)
+  for (const [k, r] of reqs) if (Date.now() - r.t > 12096e5) reqs.delete(k);
+  if (!dirty) return; dirty = false;
+  try { fs.writeFileSync(DATA, JSON.stringify({ claims: Object.fromEntries(claims), known: Object.fromEntries([...known].map(([k, u]) => [k, { n: u.n, fr: [...u.fr], out: [...u.out] }])), reqs: [...reqs.values()] })); } catch {}
+}, 20000);
+const okCs = c => Number.isInteger(c) && c >= 0 && c < 1000 && (c / 100 | 0) <= 6 && ((c / 10 | 0) % 10) <= 8 && c % 10 <= 4 ? c : 0;   // косметика: след/аксессуар/аура
+const randCs = () => Math.random() < .5 ? (Math.random() * 7 | 0) * 100 + (Math.random() * 9 | 0) * 10 + (Math.random() * 5 | 0) : 0;
+
 const BSK = {};
 try { const dir = path.join(__dirname, 'skins'); for (const f of fs.readdirSync(dir)) if (/\.jpg$/i.test(f)) (BSK[f.replace(/\d*\.jpg$/i, '')] ||= []).push(PFX + fs.readFileSync(path.join(dir, f)).toString('base64')); } catch {}
 const BG = Object.values(BSK);
@@ -83,9 +138,9 @@ function Room(mode) {
     return { x: 0, y: 0, r: 90, max: mx, hp: mx, a: 0, ds: 0, wu: 0, cd: n + 5000, stun: 0, say: n + 3000, sa: 0, dead: 0, ph: 1, bk: 0, lk: 0, lt: 0, la: 0, ld: 1, bombs: [], nb: 0 }; };
   if (B) boss = newBoss();
   function spawn() { for (let i = 0; i < 6; i++) { const [x, y] = spawnPt(zoneR() * .85); if (!boss || Math.hypot(x - boss.x, y - boss.y) > 500) return [x, y]; } return spawnPt(zoneR() * .85); }
-  function mk(name, ws, bot, sk) {
+  function mk(name, ws, bot, sk, cs) {
     const [x, y] = spawn();
-    const p = { id: nid++, x, y, m: 20, a: rnd(0, 6.28), ds: 0, cd: 0, h: Math.random() * 360 | 0, n: name || 'P' + nid, sk: sk || null, ws, bot, k: 0, want: 0, ai: 0, inv: 0, hit: 0, dmg: 0, li: 0, sh: 0, hs: 0, mg: 0, em: 0, ee: 0, et: 0, cb: 0, ls: 0, vx: 0, vy: 0 };
+    const p = { id: nid++, x, y, m: 20, a: rnd(0, 6.28), ds: 0, cd: 0, h: Math.random() * 360 | 0, n: name || 'P' + nid, sk: sk || null, cs: cs | 0, uid: ws && ws.uid || null, ws, bot, k: 0, want: 0, ai: 0, inv: 0, hit: 0, dmg: 0, li: 0, sh: 0, hs: 0, mg: 0, em: 0, ee: 0, et: 0, cb: 0, ls: 0, vx: 0, vy: 0 };
     players.set(p.id, p); return p;
   }
   function kill(v, k) {
@@ -93,7 +148,7 @@ function Room(mode) {
     for (let i = 0; i < 7; i++) addFood(v.x + rnd(-30, 30), v.y + rnd(-30, 30), v.m / 9);
     if (k) { const n = Date.now(); k.cb = n - k.ls < 6000 ? k.cb + 1 : 1; k.ls = n;   // серия убийств: бонус к массе
       k.m += v.m * 0.7 + 5 + (k.cb - 1) * 4; k.k++; send(k.ws, { t: 'k', x: v.x, y: v.y, c: k.cb }); }
-    if (!v.bot) { send(v.ws, { t: 'd', x: v.x, y: v.y }); v.ws.p = null; }
+    if (!v.bot) { send(v.ws, { t: 'd', x: v.x, y: v.y, dm: v.dmg | 0 }); v.ws.p = null; mark(v.ws.uid); }
   }
   function ai(p) {
     const now = Date.now(); if (now < p.ai) return; p.ai = now + 250;
@@ -182,7 +237,7 @@ function Room(mode) {
     if (!hum()) { t0 = now; if (B) boss = newBoss(); return; }   // пустую комнату не считаем
     if ((now - t0) / 1000 > ROUND) endRound(false);
     const Z = zoneR(now);
-    while (players.size < BOTS) mk(BN[nid % BN.length], null, true, botSkin());
+    while (players.size < BOTS) mk(BN[nid % BN.length], null, true, botSkin(), randCs());
     for (const p of players.values()) {
       if (p.bot) ai(p);
       if (p.want && now >= p.cd && p.m > 14) { p.ds = now + 300; p.cd = now + 1200; p.m *= 0.94; p.hit = 0; }
@@ -224,21 +279,21 @@ function Room(mode) {
     for (const p of all) { if (p.bot || !p.ws || p.ws.readyState !== 1 || p.ws.bufferedAmount > 200000) continue; // не душим медленных клиентов
       const ps = [], fs = [], sk = {}, need = new Set(lb.map(r => r[0]));
       for (const q of all) if (Math.abs(q.x - p.x) < 1300 && Math.abs(q.y - p.y) < 1300) {   // радиус больше экрана: объекты не «выскакивают» на краю
-        ps.push([q.id, +q.x.toFixed(1), +q.y.toFixed(1), +q.m.toFixed(1), q.h, now < q.ds ? 1 : 0, q.n, (now < q.sh ? 1 : 0) | (now < q.hs ? 2 : 0) | (now < q.mg ? 4 : 0), now < q.ee ? q.em : 0]); need.add(q.id); }
+        ps.push([q.id, +q.x.toFixed(1), +q.y.toFixed(1), +q.m.toFixed(1), q.h, now < q.ds ? 1 : 0, q.n, (now < q.sh ? 1 : 0) | (now < q.hs ? 2 : 0) | (now < q.mg ? 4 : 0), now < q.ee ? q.em : 0, q.cs, p.ws.mf && q.uid && p.ws.mf.has(q.uid) ? 1 : 0]); need.add(q.id); }
       for (const f of food) if (Math.abs(f.x - p.x) < 1100 && Math.abs(f.y - p.y) < 1100) fs.push([f.x, f.y, f.v]);
       const pw = pu.filter(u => Math.abs(u.x - p.x) < 1100 && Math.abs(u.y - p.y) < 1100).map(u => [u.x, u.y, u.k]);
       for (const id of need) { const q = players.get(id); if (q && q.sk && !p.ws.known.has(id)) { sk[id] = q.sk; p.ws.known.add(id); } }
       send(p.ws, { t: 's', id: p.id, p: ps, f: fs, lb, sk, b: bb, bo, pw, ts: now, z: Z, tl, cd: Math.max(0, p.cd - now), k: p.k, rk: all.indexOf(p) + 1 });
     }
   }
-  const api = { players, tick, snap, hum,
-    join(ws, name, sk) { ws.known = new Set(); ws.room = api; ws.p = mk(name, ws, 0, sk); send(ws, { t: 'w', R: R0, g: mode }); } };
+  const api = { players, tick, snap, hum, mode: B ? 'b' : 'f',
+    join(ws, name, sk, cs) { ws.known = new Set(); ws.room = api; ws.mini = false; ws.p = mk(name, ws, 0, sk, cs); mark(ws.uid); send(ws, { t: 'w', R: R0, g: mode }); } };
   return api;
 }
 const rooms = { f: Room('ffa'), b: Room('boss') };
 
 wss.on('connection', ws => {
-  if (wss.clients.size > MAXP) return ws.close();
+  if (wss.clients.size > MAXS) return ws.close();
   let c = 0; const iv = setInterval(() => c = 0, 1000);
   ws.p = null; ws.room = null; ws.known = new Set(); ws.isAlive = true; ws.on('pong', () => ws.isAlive = true);
   ws.on('error', () => {});
@@ -248,11 +303,28 @@ wss.on('connection', ws => {
     if (!m || typeof m !== 'object') return;
     if (m.t === 'j' && !ws.p) {
       const name = String(m.n || '').replace(/[^\p{L}\p{N} _-]/gu, '').trim().slice(0, 12);
-      (m.g === 'b' ? rooms.b : rooms.f).join(ws, name, okSkin(m.s));
+      if (rooms.f.hum() + rooms.b.hum() >= MAXP) return send(ws, { t: 'full' });
+      if (ws.uid) { const u = known.get(ws.uid); if (u && name) u.n = name; }
+      (m.g === 'b' ? rooms.b : rooms.f).join(ws, name, okSkin(m.s), okCs(m.c));
     } else if (m.t === 'i' && ws.p) { if (Number.isFinite(m.a)) ws.p.a = m.a; if (m.d) ws.p.want = 1; }
     else if (m.t === 'e' && ws.p) { const n = m.e | 0, p = ws.p, now = Date.now(); if (n >= 1 && n <= 4 && now >= p.et) { p.em = n; p.ee = now + 2000; p.et = now + 1200; } }   // эмоции
+    else if (m.t === 'hi' && !ws.uid) {   // знакомство: ID + секрет, списки друзей
+      const id = m.id; if (typeof id !== 'string' || !ID_RE.test(id) || typeof m.k !== 'string' || m.k.length < 16 || m.k.length > 64) return;
+      const h = hsh(m.k), c = claims.get(id);
+      if (c && c !== h) return send(ws, { t: 'idbad' });   // этот ID уже занят другим секретом
+      if (!c) { if (claims.size > 200000) return; claims.set(id, h); dirty = true; }
+      let u = known.get(id); if (!u) { u = { n: '', fr: new Set(), out: new Set(), ws: null }; known.set(id, u); }
+      if (u.ws && u.ws !== ws) { send(u.ws, { t: 'dup' }); try { u.ws.close(); } catch {} }
+      u.ws = ws; ws.uid = id; ws.mf = new Set(); u.n = nm(m.n) || u.n || 'P';
+      setLists(u, id, m.f, m.o);
+    } else if (m.t === 'fl' && ws.uid) { const u = known.get(ws.uid); if (u && u.ws === ws) setLists(u, ws.uid, m.f, m.o); }
+    else if (m.t === 'dc' && ws.uid && typeof m.id === 'string' && ID_RE.test(m.id)) {   // отклонить заявку
+      reqs.delete(m.id + '>' + ws.uid); const a = live(m.id); if (a) send(a.ws, { t: 'fd', id: ws.uid }); inbox(ws.uid); dirty = true; }
+    else if (m.t === 'l') {   // выйти из матча (например, в мини-игру)
+      if (ws.p && ws.room) { ws.room.players.delete(ws.p.id); ws.p = null; } ws.mini = m.m === 'm'; mark(ws.uid); }
   });
-  ws.on('close', () => { clearInterval(iv); if (ws.p && ws.room) ws.room.players.delete(ws.p.id); });
+  ws.on('close', () => { clearInterval(iv); if (ws.p && ws.room) ws.room.players.delete(ws.p.id);
+    if (ws.uid) { const u = known.get(ws.uid); if (u && u.ws === ws) { u.ws = null; mark(ws.uid); } } });
 });
 setInterval(() => wss.clients.forEach(w => { if (!w.isAlive) return w.terminate(); w.isAlive = false; w.ping(); }), 15000);
 const safe = f => () => { try { f(); } catch (e) { console.error(e); } };
@@ -264,4 +336,4 @@ const NEED = ['public/index.html', 'public/style.css', 'public/game.js', 'public
   .concat(Array.from({ length: NSND }, (_, i) => `public/a/s${i + 1}.mp3`), []);
 const miss = NEED.filter(f => !fs.existsSync(path.join(__dirname, f)));
 console.log(miss.length ? 'MISSING FILES: ' + miss.join(', ') : 'assets ok', '| bot skins:', Object.values(BSK).flat().length, '| tracks:', listTracks().length);
-srv.listen(PORT, () => console.log('Neon Pulse v9 on :' + PORT));
+srv.listen(PORT, () => console.log('Neon Pulse v10 on :' + PORT));

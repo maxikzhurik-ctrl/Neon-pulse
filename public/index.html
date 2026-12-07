@@ -1,10 +1,10 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>Neon Pulse</title><link rel="stylesheet" href="style.css?v=9"></head>
+<title>Neon Pulse</title><link rel="stylesheet" href="style.css?v=10"></head>
 <body>
 <canvas id="c"></canvas>
-<button id="mute">🔊</button><button id="mus">🎵</button><div id="mp" class="hide"><button id="pm">🔀</button><div id="ml"></div><label>🎵<input type="range" id="vm" min="0" max="100"></label><label>🔊<input type="range" id="vs" min="0" max="100"></label></div><div id="flash"></div><div id="ver">v9</div>
+<button id="mute">🔊</button><button id="mus">🎵</button><div id="mp" class="hide"><button id="pm">🔀</button><div id="ml"></div><label>🎵<input type="range" id="vm" min="0" max="100"></label><label>🔊<input type="range" id="vs" min="0" max="100"></label></div><div id="flash"></div><div id="toast" class="hide"></div><div id="ver">v10</div>
 <video id="bv" src="a/boss.mp4" muted loop playsinline preload="auto"></video>
 <div id="hud" class="hide">
   <div id="lb"></div>
@@ -16,6 +16,7 @@
 </div>
 <div id="banner" class="hide">👑</div>
 <div id="menu" class="ov">
+  <div id="side"><span id="coins">🪙 0</span><button id="bgift" class="hide">🎁</button><button id="bshop">🛍</button><button id="bfr">🤝<i id="badge" class="hide">0</i></button></div>
   <h1>◉ PULSE</h1>
   <input id="name" maxlength="12" placeholder="👤" autocomplete="off">
   <div id="skinrow"><label for="file" id="skinbtn"><canvas id="prev" width="64" height="64"></canvas><span>🖼</span></label><button id="skinx" class="hide">✖</button><input type="file" id="file" accept="image/*" hidden></div>
@@ -23,6 +24,13 @@
   <p class="ic">🖱 ➜ &nbsp; ␣ ⚡ &nbsp; 👆 ➜</p>
 </div>
 <div id="dead" class="ov hide"><h1>💀</h1><p id="ds"></p><div id="top"></div><div class="modes"><button id="again" class="big">▶</button><button id="back" class="big sm">☰</button><button id="share" class="big sm">📤</button></div></div>
-<script src="dig.js?v=9"></script>
-<script src="game.js?v=9"></script>
+<div id="frp" class="ov pn hide"><button class="x" data-close>✖</button><div class="pc">
+  <div class="idrow"><span>🆔</span><b id="myid"></b><button id="cpid">📋</button><button id="shid">🔗</button></div>
+  <div class="addrow"><input id="addid" maxlength="12" placeholder="NP-XXXXXX" autocomplete="off"><button id="addbtn">➕</button></div>
+  <div id="frl"></div></div></div>
+<div id="shp" class="ov pn hide"><button class="x" data-close>✖</button><div class="pc">
+  <div class="shophead"><canvas id="pv" width="120" height="120"></canvas><div><div id="scoins">🪙 0</div><button id="gift" class="hide">🎁</button></div></div>
+  <div id="stabs"></div><div id="sgrid"></div></div></div>
+<script src="dig.js?v=10"></script>
+<script src="game.js?v=10"></script>
 </body></html>
