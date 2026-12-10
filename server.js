@@ -3,7 +3,7 @@ const http = require('http'), fs = require('fs'), path = require('path');
 const { WebSocketServer } = require('ws');
 const crypto = require('crypto');
 const PORT = process.env.PORT || 3000;
-const R0 = 1800, R1 = 450, ROUND = 180, FOOD = 260, TICK = 40, MAXP = 60, MAXS = 400, BOTS = 6, NSND = 11;
+const R0 = 1800, R1 = 450, ROUND = 180, FOOD = 260, TICK = 40, MAXP = 60, MAXS = 400, BOTS = +(process.env.NP_BOTS ?? 6), NSND = 11;
 const FILES = { '/': 'index.html', '/index.html': 'index.html', '/style.css': 'style.css', '/game.js': 'game.js', '/dig.js': 'dig.js' };
 const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.m4a': 'audio/mp4', '.wav': 'audio/wav', '.mp4': 'video/mp4', '.jpg': 'image/jpeg' };
 const AUD = /^\/a\/(boss\.mp4|s(?:[1-9]|1[01])\.mp3|d[12]\.mp3|p[1-3]\.jpg)$/;
@@ -85,7 +85,7 @@ function presence(id) {   // кто из моих друзей онлайн и �
   const rows = [], mf = new Set();
   for (const x of new Set([...u.fr, ...u.out])) {
     const o = known.get(x), ok = likes(o, id), on = ok && !!live(x);
-    rows.push([x, ok ? o.n : '', on ? 1 : 0, on ? modeOf(o.ws) : '', ok ? 1 : 0]);
+    rows.push([x, ok ? o.n : '', on ? 1 : 0, on ? modeOf(o.ws) : '', ok ? 1 : 0, on && o.ws.p && o.ws.room ? o.ws.room.code : '']);
     if (ok && u.fr.has(x)) mf.add(x);
   }
   u.ws.mf = mf; send(u.ws, { t: 'pr', l: rows });
@@ -127,8 +127,8 @@ try { const dir = path.join(__dirname, 'skins'); for (const f of fs.readdirSync(
 const BG = Object.values(BSK);
 const botSkin = () => { if (!BG.length) return null; const g = BG[Math.random() * BG.length | 0]; return g[Math.random() * g.length | 0]; };
 
-function Room(mode) {
-  const B = mode === 'boss', ZE = B ? 900 : R1;
+function Room(mode, code) {   // mode: ffa | boss | team; code — приватная комната друзей
+  const B = mode === 'boss', TM = mode === 'team', NB = code ? Math.min(2, BOTS) : BOTS, ZE = B ? 900 : R1;
   const players = new Map(); let food = [], nid = 1, t0 = Date.now(), lastT = Date.now(), boss = null, pu = [], pn = 0, puid = 1, tn = 0;
   const hum = () => { let n = 0; for (const p of players.values()) if (!p.bot) n++; return n; };
   const zoneR = (now = Date.now()) => R0 - (R0 - ZE) * Math.min(1, (now - t0) / 1000 / (ROUND * 0.8));
@@ -138,9 +138,15 @@ function Room(mode) {
     return { x: 0, y: 0, r: 90, max: mx, hp: mx, a: 0, ds: 0, wu: 0, cd: n + 5000, stun: 0, say: n + 3000, sa: 0, dead: 0, ph: 1, bk: 0, lk: 0, lt: 0, la: 0, ld: 1, bombs: [], nb: 0 }; };
   if (B) boss = newBoss();
   function spawn() { for (let i = 0; i < 6; i++) { const [x, y] = spawnPt(zoneR() * .85); if (!boss || Math.hypot(x - boss.x, y - boss.y) > 500) return [x, y]; } return spawnPt(zoneR() * .85); }
-  function mk(name, ws, bot, sk, cs) {
+  function mk(name, ws, bot, sk, cs, tm) {
     const [x, y] = spawn();
-    const p = { id: nid++, x, y, m: 20, a: rnd(0, 6.28), ds: 0, cd: 0, h: Math.random() * 360 | 0, n: name || 'P' + nid, sk: sk || null, cs: cs | 0, uid: ws && ws.uid || null, ws, bot, k: 0, want: 0, ai: 0, inv: 0, hit: 0, dmg: 0, li: 0, sh: 0, hs: 0, mg: 0, em: 0, ee: 0, et: 0, cb: 0, ls: 0, vx: 0, vy: 0 };
+    let team = 0, hue = Math.random() * 360 | 0;
+    if (TM) {   // команды: 1 — красные, 2 — синие; выбор друга учитываем, если команды остаются почти равными
+      let c1 = 0, c2 = 0; for (const q of players.values()) q.team === 1 ? c1++ : c2++;
+      team = bot || !(tm === 1 || tm === 2) ? (c1 <= c2 ? 1 : 2) : Math.abs((tm === 1 ? c1 + 1 : c1) - (tm === 2 ? c2 + 1 : c2)) <= 1 ? tm : (c1 <= c2 ? 1 : 2);
+      hue = (team === 1 ? 355 : 215) + (Math.random() * 24 - 12 | 0);
+    }
+    const p = { id: nid++, x, y, m: 20, a: rnd(0, 6.28), ds: 0, cd: 0, h: hue, team, n: name || 'P' + nid, sk: sk || null, cs: cs | 0, uid: ws && ws.uid || null, ws, bot, k: 0, want: 0, ai: 0, inv: 0, hit: 0, dmg: 0, li: 0, sh: 0, hs: 0, mg: 0, em: 0, ee: 0, et: 0, cb: 0, ls: 0, vx: 0, vy: 0 };
     players.set(p.id, p); return p;
   }
   function kill(v, k) {
@@ -155,7 +161,7 @@ function Room(mode) {
     const Z = zoneR(); if (Math.hypot(p.x, p.y) > Z - 120) { p.a = Math.atan2(-p.y, -p.x); return; }
     if (boss) { const d = Math.hypot(boss.x - p.x, boss.y - p.y); if (d < 420) { p.a = Math.atan2(p.y - boss.y, p.x - boss.x); if (d < 220) p.want = 1; return; } }
     let best = null, bd = 450;
-    for (const q of players.values()) if (q !== p) { const d = Math.hypot(q.x - p.x, q.y - p.y); if (d < bd) { bd = d; best = q; } }
+    for (const q of players.values()) if (q !== p && !(TM && q.team === p.team)) { const d = Math.hypot(q.x - p.x, q.y - p.y); if (d < bd) { bd = d; best = q; } }
     if (best && best.m > p.m * 1.2) { p.a = Math.atan2(p.y - best.y, p.x - best.x); if (bd < 160) p.want = 1; return; }
     if (best && p.m > best.m * 1.3) { p.a = Math.atan2(best.y - p.y, best.x - p.x); if (bd < 200 && Math.random() < .4) p.want = 1; return; }
     let fb = null; bd = 600;
@@ -165,7 +171,9 @@ function Room(mode) {
   function endRound(bossLost) {
     let w = null;
     for (const p of players.values()) { const s = B ? p.dmg : p.m; if (!w || s > (B ? w.dmg : w.m)) w = p; }
-    for (const p of players.values()) send(p.ws, { t: 'r', w: w ? w.h : -1, b: B && !bossLost ? 1 : 0 });
+    let tw = 0;
+    if (TM) { let a1 = 0, a2 = 0; for (const p of players.values()) p.team === 1 ? a1 += p.m : a2 += p.m; tw = a1 >= a2 ? 1 : 2; }   // победила команда с большей общей массой
+    for (const p of players.values()) send(p.ws, { t: 'r', w: TM ? (tw === 1 ? 355 : 215) : w ? w.h : -1, b: B && !bossLost ? 1 : 0, tw });
     t0 = Date.now(); food = []; pu = []; refill(); if (B) boss = newBoss();
     for (const p of players.values()) { const [x, y] = spawn(); Object.assign(p, { x, y, m: 20, ds: 0, k: 0, inv: 0, dmg: 0, li: 0, sh: 0, hs: 0, mg: 0, vx: 0, vy: 0, cb: 0 }); }
   }
@@ -237,7 +245,7 @@ function Room(mode) {
     if (!hum()) { t0 = now; if (B) boss = newBoss(); return; }   // пустую комнату не считаем
     if ((now - t0) / 1000 > ROUND) endRound(false);
     const Z = zoneR(now);
-    while (players.size < BOTS) mk(BN[nid % BN.length], null, true, botSkin(), randCs());
+    while (players.size < NB) mk(BN[nid % BN.length], null, true, botSkin(), randCs());
     for (const p of players.values()) {
       if (p.bot) ai(p);
       if (p.want && now >= p.cd && p.m > 14) { p.ds = now + 300; p.cd = now + 1200; p.m *= 0.94; p.hit = 0; }
@@ -247,7 +255,7 @@ function Room(mode) {
       const kd = Math.exp(-6 * dt); p.vx *= kd; p.vy *= kd;   // отбрасывание затухает плавно
       const d = Math.hypot(p.x, p.y);
       if (d > R0) { p.x *= R0 / d; p.y *= R0 / d; }
-      if (d > Z) p.m -= (2 + p.m * 0.05) * dt;
+      if (Math.min(d, R0) > Z) p.m -= (2 + p.m * 0.05) * dt;   // у стены, пока зона не сузилась, масса не тает
       const r = rad(p.m) + 3 + (now < p.mg ? 160 : 0);   // магнит
       for (let i = food.length - 1; i >= 0; i--) { const f = food[i];
         if (Math.abs(f.x - p.x) < r && Math.abs(f.y - p.y) < r && Math.hypot(f.x - p.x, f.y - p.y) < r) { p.m += f.v; food[i] = food[food.length - 1]; food.pop(); } }
@@ -262,6 +270,7 @@ function Room(mode) {
     for (const p of arr) if (p.m < 8 && players.has(p.id)) kill(p, null);
     for (let i = 0; i < arr.length; i++) for (let j = i + 1; j < arr.length; j++) {   // игроки едят друг друга в обоих режимах
       const a = arr[i], b = arr[j]; if (!players.has(a.id) || !players.has(b.id)) continue;
+      if (TM && a.team === b.team) continue;   // свои не едят своих
       if (Math.hypot(a.x - b.x, a.y - b.y) > Math.max(rad(a.m), rad(b.m)) * 0.9) continue;
       const pa = a.m * (now < a.ds ? 1.4 : 1), pb = b.m * (now < b.ds ? 1.4 : 1);
       if (pa > pb * 1.2) { if (now >= b.sh) kill(b, a); } else if (pb > pa * 1.2) { if (now >= a.sh) kill(a, b); }   // щит не даёт съесть
@@ -276,21 +285,31 @@ function Room(mode) {
     const lb = all.slice(0, 5).map(p => [p.id, p.h, p.m | 0, p.n]);
     const bb = boss ? [boss.x | 0, boss.y | 0, boss.r, +Math.max(0, boss.hp / boss.max).toFixed(3), now < boss.wu ? 1 : 0, now < boss.ds ? 1 : 0, now - boss.sa < 600 ? 1 : 0, boss.dead ? now - boss.dead : -1, boss.ph, boss.bk, boss.lk, +boss.la.toFixed(3)] : undefined;
     const bo = boss && boss.ph === 2 ? boss.bombs.map(b => [b.x | 0, b.y | 0, b.t - now]) : undefined;
-    for (const p of all) { if (p.bot || !p.ws || p.ws.readyState !== 1 || p.ws.bufferedAmount > 200000) continue; // не душим медленных клиентов
+    let tt; if (TM) { tt = [0, 0]; for (const q of all) tt[q.team - 1] += q.m | 0; }
+    for (const p of all) { if (p.bot || !p.ws || p.ws.readyState !== 1 || p.ws.bufferedAmount > 24000) continue; // очередь больше ~5 снапшотов: пропускаем, чтобы задержка не росла
       const ps = [], fs = [], sk = {}, need = new Set(lb.map(r => r[0]));
       for (const q of all) if (Math.abs(q.x - p.x) < 1300 && Math.abs(q.y - p.y) < 1300) {   // радиус больше экрана: объекты не «выскакивают» на краю
-        ps.push([q.id, +q.x.toFixed(1), +q.y.toFixed(1), +q.m.toFixed(1), q.h, now < q.ds ? 1 : 0, q.n, (now < q.sh ? 1 : 0) | (now < q.hs ? 2 : 0) | (now < q.mg ? 4 : 0), now < q.ee ? q.em : 0, q.cs, p.ws.mf && q.uid && p.ws.mf.has(q.uid) ? 1 : 0]); need.add(q.id); }
-      for (const f of food) if (Math.abs(f.x - p.x) < 1100 && Math.abs(f.y - p.y) < 1100) fs.push([f.x, f.y, f.v]);
+        ps.push([q.id, +q.x.toFixed(1), +q.y.toFixed(1), +q.m.toFixed(1), q.h, now < q.ds ? 1 : 0, q.n, (now < q.sh ? 1 : 0) | (now < q.hs ? 2 : 0) | (now < q.mg ? 4 : 0), now < q.ee ? q.em : 0, q.cs, p.ws.mf && q.uid && p.ws.mf.has(q.uid) ? 1 : 0, q.team]); need.add(q.id); }
+      const wf = p.ws.nf || tn % 10 === 0; p.ws.nf = false;   // еда реже (4 Гц): она почти неподвижна, а трафик падает почти вдвое
+      if (wf) for (const f of food) if (Math.abs(f.x - p.x) < 1100 && Math.abs(f.y - p.y) < 1100) fs.push([f.x, f.y, f.v]);
       const pw = pu.filter(u => Math.abs(u.x - p.x) < 1100 && Math.abs(u.y - p.y) < 1100).map(u => [u.x, u.y, u.k]);
       for (const id of need) { const q = players.get(id); if (q && q.sk && !p.ws.known.has(id)) { sk[id] = q.sk; p.ws.known.add(id); } }
-      send(p.ws, { t: 's', id: p.id, p: ps, f: fs, lb, sk, b: bb, bo, pw, ts: now, z: Z, tl, cd: Math.max(0, p.cd - now), k: p.k, rk: all.indexOf(p) + 1 });
+      send(p.ws, { t: 's', id: p.id, p: ps, f: wf ? fs : undefined, tt, lb, sk, b: bb, bo, pw, ts: now, z: Z, tl, cd: Math.max(0, p.cd - now), k: p.k, rk: all.indexOf(p) + 1 });
     }
   }
-  const api = { players, tick, snap, hum, mode: B ? 'b' : 'f',
-    join(ws, name, sk, cs) { ws.known = new Set(); ws.room = api; ws.mini = false; ws.p = mk(name, ws, 0, sk, cs); mark(ws.uid); send(ws, { t: 'w', R: R0, g: mode }); } };
+  const api = { players, tick, snap, hum, mode: B ? 'b' : TM ? 't' : 'f', code: code || '',
+    join(ws, name, sk, cs, tm) { ws.known = new Set(); ws.room = api; ws.mini = false; ws.nf = true; ws.p = mk(name, ws, 0, sk, cs, tm); mark(ws.uid); send(ws, { t: 'w', R: R0, g: mode, rc: code || '', tm: ws.p.team }); } };
   return api;
 }
-const rooms = { f: Room('ffa'), b: Room('boss') };
+const rooms = { f: Room('ffa'), b: Room('boss'), t: Room('team') };
+// приватные комнаты друзей: код из 4 символов, исчезают через 30 секунд после ухода последнего игрока
+const AL = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', priv = new Map();
+const totalHum = () => rooms.f.hum() + rooms.b.hum() + rooms.t.hum() + [...priv.values()].reduce((n, r) => n + r.hum(), 0);
+function makePrivate(g) {
+  if (priv.size >= 60) return null; let c; do { c = Array.from({ length: 4 }, () => AL[Math.random() * AL.length | 0]).join(''); } while (priv.has(c));
+  const r = Room(g === 'b' ? 'boss' : g === 't' ? 'team' : 'ffa', c); r.timer = setInterval(safe(r.tick), 1000 / TICK); r.empty = 0; priv.set(c, r); return r;
+}
+setInterval(() => { for (const [c, r] of priv) { r.empty = r.hum() ? 0 : r.empty + 10; if (r.empty >= 30) { clearInterval(r.timer); priv.delete(c); } } }, 10000);
 
 wss.on('connection', ws => {
   if (wss.clients.size > MAXS) return ws.close();
@@ -298,16 +317,25 @@ wss.on('connection', ws => {
   ws.p = null; ws.room = null; ws.known = new Set(); ws.isAlive = true; ws.on('pong', () => ws.isAlive = true);
   ws.on('error', () => {});
   ws.on('message', d => {
-    if (++c > 80) return ws.terminate();                // анти-флуд
+    if (++c > 150) return ws.terminate();                // анти-флуд
     let m; try { m = JSON.parse(d); } catch { return; }
     if (!m || typeof m !== 'object') return;
     if (m.t === 'j' && !ws.p) {
       const name = String(m.n || '').replace(/[^\p{L}\p{N} _-]/gu, '').trim().slice(0, 12);
-      if (rooms.f.hum() + rooms.b.hum() >= MAXP) return send(ws, { t: 'full' });
+      if (totalHum() >= MAXP) return send(ws, { t: 'full' });
       if (ws.uid) { const u = known.get(ws.uid); if (u && name) u.n = name; }
-      (m.g === 'b' ? rooms.b : rooms.f).join(ws, name, okSkin(m.s), okCs(m.c));
+      let room;
+      if (typeof m.rc === 'string' && m.rc) { room = m.rc === 'NEW' ? makePrivate(m.g) : priv.get(m.rc.toUpperCase().slice(0, 4)); if (!room) return send(ws, { t: 'norm' }); }
+      else room = m.g === 'b' ? rooms.b : m.g === 't' ? rooms.t : rooms.f;
+      room.join(ws, name, okSkin(m.s), okCs(m.c), m.tm | 0);
     } else if (m.t === 'i' && ws.p) { if (Number.isFinite(m.a)) ws.p.a = m.a; if (m.d) ws.p.want = 1; }
     else if (m.t === 'e' && ws.p) { const n = m.e | 0, p = ws.p, now = Date.now(); if (n >= 1 && n <= 4 && now >= p.et) { p.em = n; p.ee = now + 2000; p.et = now + 1200; } }   // эмоции
+    else if (m.t === 'pg' && typeof m.c === 'number') send(ws, { t: 'pn', c: m.c });   // пинг
+    else if (m.t === 'ch' && ws.p && ws.room && ws.room.code) {   // чат только в приватных комнатах друзей
+      const p = ws.p, now = Date.now(); if (now < (p.ct || 0)) return; p.ct = now + 800;
+      const s = String(m.s || '').replace(/[\u0000-\u001f\u007f<>]/g, '').trim().slice(0, 60);
+      if (s) for (const q of ws.room.players.values()) send(q.ws, { t: 'cm', id: p.id, n: p.n, s });
+    }
     else if (m.t === 'hi' && !ws.uid) {   // знакомство: ID + секрет, списки друзей
       const id = m.id; if (typeof id !== 'string' || !ID_RE.test(id) || typeof m.k !== 'string' || m.k.length < 16 || m.k.length > 64) return;
       const h = hsh(m.k), c = claims.get(id);
@@ -336,4 +364,4 @@ const NEED = ['public/index.html', 'public/style.css', 'public/game.js', 'public
   .concat(Array.from({ length: NSND }, (_, i) => `public/a/s${i + 1}.mp3`), []);
 const miss = NEED.filter(f => !fs.existsSync(path.join(__dirname, f)));
 console.log(miss.length ? 'MISSING FILES: ' + miss.join(', ') : 'assets ok', '| bot skins:', Object.values(BSK).flat().length, '| tracks:', listTracks().length);
-srv.listen(PORT, () => console.log('Neon Pulse v10 on :' + PORT));
+srv.listen(PORT, () => console.log('Neon Pulse v11 on :' + PORT));

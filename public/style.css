@@ -83,3 +83,20 @@ background:conic-gradient(#0000 calc(var(--p,0)*1%),#ff03 0);box-shadow:0 0 20px
 .no{animation:no .4s}@keyframes no{25%{transform:translateX(-6px)}75%{transform:translateX(6px)}}
 .pulse{animation:p 1s infinite}
 #toast{position:fixed;top:58px;left:50%;transform:translateX(-50%);background:#000c;border:1px solid #fff4;border-radius:12px;padding:8px 14px;font-size:16px;z-index:9;pointer-events:none;white-space:nowrap}
+.big.team{font-size:34px;background:linear-gradient(100deg,#f35,#38f);box-shadow:0 0 40px #a5f9}
+#png{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);font-size:12px;opacity:.75;pointer-events:none}
+#tb{position:fixed;top:44px;left:50%;transform:translateX(-50%);width:min(60vw,360px);display:flex;align-items:center;gap:6px;font-size:16px}
+#tb div{flex:1;height:12px;border-radius:6px;background:#38f;overflow:hidden}
+#tbr{display:block;height:100%;width:50%;background:#f35;transition:width .3s}
+#tbt{position:absolute;left:0;right:0;top:20px;text-align:center;font-style:normal;font-size:12px;opacity:.8}
+#rcode{position:fixed;left:14px;top:164px;font-size:15px;padding:3px 8px;border-radius:10px;background:#0008;border:1px solid #fff3;cursor:pointer;z-index:5}
+#chatbtn{position:fixed;left:10px;bottom:98px;width:38px;height:38px;border-radius:50%;border:1px solid #fff3;background:#0007;font-size:18px;cursor:pointer}
+#chatrow{position:fixed;left:50%;bottom:64px;transform:translateX(-50%);display:flex;gap:6px;width:min(90vw,380px);z-index:6}
+#chatin{flex:1;width:auto;padding:10px;text-align:left}
+#chatsend{width:44px;border-radius:12px;border:1px solid #fff4;background:#0ff3;color:#fff;font-size:18px;cursor:pointer}
+.seg{display:flex;gap:8px}
+.seg button{flex:1;height:52px;border-radius:12px;border:1px solid #fff3;background:#ffffff10;color:#fff;font-size:24px;cursor:pointer}
+.seg button.on{background:#0ff3;border-color:#0ff}
+.wide{height:56px;border-radius:14px;border:0;background:linear-gradient(#0ff,#06f);color:#fff;font-size:26px;cursor:pointer;box-shadow:0 0 24px #0ff6}
+#rcin{flex:1;width:auto;text-transform:uppercase;padding:10px;letter-spacing:4px}
+@media (max-width:520px){.modes{flex-wrap:wrap;justify-content:center}}
