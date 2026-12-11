@@ -1,24 +1,26 @@
 // «Копатель»: чистая логика мини-игры (без DOM), поэтому её можно тестировать отдельно.
 (function (root) {
   const C = 7;
+  // детерминированный генератор: с одним зерном шахта у всех одинаковая («шахта дня»)
+  function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
   // типы клеток: 0 пусто · 1 земля · 2 камень (3 удара) · 3 самоцвет · 4 баллон кислорода · 5 лава
-  function gen(r) {
-    const t = [], h = [], d = Math.min(1, r / 160);
+  function gen(r, seed) {
+    const rnd = seed ? mulberry32(seed ^ Math.imul(r + 1, 2654435761)) : Math.random, t = [], h = [], d = Math.min(1, r / 160);
     for (let c = 0; c < C; c++) {
       let v = 0;
       if (r > 0) {
         v = 1;
-        if (r > 2) { const x = Math.random(), lv = .02 + .09 * d, st = .08 + .3 * d, gm = .07, ox = .03;
+        if (r > 2) { const x = rnd(), lv = .02 + .09 * d, st = .08 + .3 * d, gm = .07, ox = .03;
           v = x < lv ? 5 : x < lv + st ? 2 : x < lv + st + gm ? 3 : x < lv + st + gm + ox ? 4 : 1; }
       }
       t.push(v); h.push(v === 2 ? 3 : 1);
     }
-    if (r > 2 && r % 11 === 0) { const c = Math.random() * C | 0; t[c] = 4; h[c] = 1; }   // баллон гарантирован раз в 11 рядов
+    if (r > 2 && r % 11 === 0) { const c = rnd() * C | 0; t[c] = 4; h[c] = 1; }   // баллон гарантирован раз в 11 рядов
     return { t, h };
   }
-  function Dig() {
+  function Dig(seed) {
     const s = { C, rows: new Map(), r: 0, c: 3, ox: 100, depth: 0, gems: 0, t: 0, over: false, prog: 0, tgt: null, fall: 0, mv: 0, ev: [] };
-    s.row = r => { let o = s.rows.get(r); if (!o) { o = gen(r); s.rows.set(r, o); s.rows.delete(r - 40); } return o; };
+    s.row = r => { let o = s.rows.get(r); if (!o) { o = gen(r, seed); s.rows.set(r, o); s.rows.delete(r - 40); } return o; };
     s.score = () => s.depth * 10 + s.gems * 25;
     const step = () => {
       s.depth = Math.max(s.depth, s.r); s.ev.push(['step']);

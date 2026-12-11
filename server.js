@@ -19,8 +19,8 @@ const listTracks = () => { try {
   tcache = { key, list: [...seen.values()].sort() }; return tcache.list;
 } catch { return []; } };
 // «Копатель»: лучшие результаты в памяти (сбрасываются при перезапуске сервера)
-const top = new Map(), lastPost = new Map();
-const topArr = () => [...top.values()].sort((a, b) => b.s - a.s).slice(0, 5).map(o => [o.n, o.d, o.g]);
+const top = new Map(), topD = new Map(), lastPost = new Map(); let dayKey = '';
+const topArr = (M = top) => [...M.values()].sort((a, b) => b.s - a.s).slice(0, 5).map(o => [o.n, o.d, o.g]);
 
 const srv = http.createServer((q, r) => {
   const u = q.url.split('?')[0];
@@ -34,9 +34,11 @@ const srv = http.createServer((q, r) => {
     q.on('end', () => { try {
       const j = JSON.parse(b), d = j.d | 0, g = j.g | 0, secs = +j.s, n = String(j.n || '').replace(/[^\p{L}\p{N} _-]/gu, '').trim().slice(0, 12) || 'P';
       if (!(d >= 0 && d <= 3000 && g >= 0 && g <= d * 7 && secs > 0 && d <= secs * 5 + 3)) { r.writeHead(400); return r.end(); }   // отсев явных подделок
-      const s = d * 10 + g * 25, k = n.toLowerCase(), cur = top.get(k); if (!cur || s > cur.s) top.set(k, { n, d, g, s });
-      if (top.size > 300) { const keep = [...top.entries()].sort((a, b) => b[1].s - a[1].s).slice(0, 100); top.clear(); keep.forEach(([k2, v]) => top.set(k2, v)); }
-      r.writeHead(200, { 'Content-Type': 'application/json' }); r.end(JSON.stringify(topArr()));
+      const s = d * 10 + g * 25, k = n.toLowerCase(), day = new Date().toISOString().slice(0, 10), dly = j.dl === day, M = dly ? topD : top;   // dl — шахта дня (одна на всех)
+      if (dly && dayKey !== day) { topD.clear(); dayKey = day; }
+      const cur = M.get(k); if (!cur || s > cur.s) M.set(k, { n, d, g, s });
+      if (M.size > 300) { const keep = [...M.entries()].sort((a, b) => b[1].s - a[1].s).slice(0, 100); M.clear(); keep.forEach(([k2, v]) => M.set(k2, v)); }
+      r.writeHead(200, { 'Content-Type': 'application/json' }); r.end(JSON.stringify(topArr(M)));
     } catch { r.writeHead(400); r.end(); } });
     return; }
   if (u === '/tracks') { r.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); return r.end(JSON.stringify(listTracks())); }
@@ -128,15 +130,18 @@ const BG = Object.values(BSK);
 const botSkin = () => { if (!BG.length) return null; const g = BG[Math.random() * BG.length | 0]; return g[Math.random() * g.length | 0]; };
 
 function Room(mode, code) {   // mode: ffa | boss | team; code — приватная комната друзей
-  const B = mode === 'boss', TM = mode === 'team', NB = code ? Math.min(2, BOTS) : BOTS, ZE = B ? 900 : R1;
-  const players = new Map(); let food = [], nid = 1, t0 = Date.now(), lastT = Date.now(), boss = null, pu = [], pn = 0, puid = 1, tn = 0;
+  const B = mode === 'boss', TM = mode === 'team', IT = mode === 'tag', RT = IT ? 120 : ROUND, NB = code ? Math.min(2, BOTS) : BOTS, ZE = B ? 900 : R1;
+  const players = new Map(); let food = [], nid = 1, t0 = Date.now(), lastT = Date.now(), boss = null, pu = [], pn = 0, puid = 1, tn = 0, mut = 0, mz = [], mn = 0;
   const hum = () => { let n = 0; for (const p of players.values()) if (!p.bot) n++; return n; };
-  const zoneR = (now = Date.now()) => R0 - (R0 - ZE) * Math.min(1, (now - t0) / 1000 / (ROUND * 0.8));
+  const zoneR = (now = Date.now()) => R0 - (R0 - ZE) * Math.min(1, (now - t0) / 1000 / (RT * 0.8));
   const addFood = (x, y, v) => { food.push({ x: Math.round(x), y: Math.round(y), v: Math.round(v * 10) / 10 }); if (food.length > FOOD + 300) food.shift(); };
   const refill = () => { while (food.length < FOOD) { const [x, y] = spawnPt(zoneR()); addFood(x, y, rnd(1, 2.5)); } };
   const newBoss = () => { const mx = 700 + 300 * Math.max(1, hum()), n = Date.now();
     return { x: 0, y: 0, r: 90, max: mx, hp: mx, a: 0, ds: 0, wu: 0, cd: n + 5000, stun: 0, say: n + 3000, sa: 0, dead: 0, ph: 1, bk: 0, lk: 0, lt: 0, la: 0, ld: 1, bombs: [], nb: 0 }; };
   if (B) boss = newBoss();
+  // мутатор раунда: 1 🌑 тьма · 2 ☄️ метеориты · 3 ⚡ скорость · 4 🍀 двойная еда · 5 🪞 зеркало (в 25% раундов без мутатора)
+  const pickMut = () => B ? 0 : Math.random() < .25 ? 0 : 1 + Math.floor(Math.random() * 5);
+  mut = pickMut();
   function spawn() { for (let i = 0; i < 6; i++) { const [x, y] = spawnPt(zoneR() * .85); if (!boss || Math.hypot(x - boss.x, y - boss.y) > 500) return [x, y]; } return spawnPt(zoneR() * .85); }
   function mk(name, ws, bot, sk, cs, tm) {
     const [x, y] = spawn();
@@ -146,6 +151,7 @@ function Room(mode, code) {   // mode: ffa | boss | team; code — приват�
       team = bot || !(tm === 1 || tm === 2) ? (c1 <= c2 ? 1 : 2) : Math.abs((tm === 1 ? c1 + 1 : c1) - (tm === 2 ? c2 + 1 : c2)) <= 1 ? tm : (c1 <= c2 ? 1 : 2);
       hue = (team === 1 ? 355 : 215) + (Math.random() * 24 - 12 | 0);
     }
+    if (IT) team = 1;   // заражение: все начинают здоровыми
     const p = { id: nid++, x, y, m: 20, a: rnd(0, 6.28), ds: 0, cd: 0, h: hue, team, n: name || 'P' + nid, sk: sk || null, cs: cs | 0, uid: ws && ws.uid || null, ws, bot, k: 0, want: 0, ai: 0, inv: 0, hit: 0, dmg: 0, li: 0, sh: 0, hs: 0, mg: 0, em: 0, ee: 0, et: 0, cb: 0, ls: 0, vx: 0, vy: 0 };
     players.set(p.id, p); return p;
   }
@@ -159,6 +165,10 @@ function Room(mode, code) {   // mode: ffa | boss | team; code — приват�
   function ai(p) {
     const now = Date.now(); if (now < p.ai) return; p.ai = now + 250;
     const Z = zoneR(); if (Math.hypot(p.x, p.y) > Z - 120) { p.a = Math.atan2(-p.y, -p.x); return; }
+    if (IT) {   // заражённые бегут к здоровым, здоровые от заражённых
+      let be = null, bd2 = 650; for (const q of players.values()) if (q.team !== p.team) { const d = Math.hypot(q.x - p.x, q.y - p.y); if (d < bd2) { bd2 = d; be = q; } }
+      if (be) { const s2 = p.team === 2 ? 1 : -1; p.a = Math.atan2((be.y - p.y) * s2, (be.x - p.x) * s2); if (bd2 < 170) p.want = 1; return; }
+    }
     if (boss) { const d = Math.hypot(boss.x - p.x, boss.y - p.y); if (d < 420) { p.a = Math.atan2(p.y - boss.y, p.x - boss.x); if (d < 220) p.want = 1; return; } }
     let best = null, bd = 450;
     for (const q of players.values()) if (q !== p && !(TM && q.team === p.team)) { const d = Math.hypot(q.x - p.x, q.y - p.y); if (d < bd) { bd = d; best = q; } }
@@ -173,9 +183,10 @@ function Room(mode, code) {   // mode: ffa | boss | team; code — приват�
     for (const p of players.values()) { const s = B ? p.dmg : p.m; if (!w || s > (B ? w.dmg : w.m)) w = p; }
     let tw = 0;
     if (TM) { let a1 = 0, a2 = 0; for (const p of players.values()) p.team === 1 ? a1 += p.m : a2 += p.m; tw = a1 >= a2 ? 1 : 2; }   // победила команда с большей общей массой
-    for (const p of players.values()) send(p.ws, { t: 'r', w: TM ? (tw === 1 ? 355 : 215) : w ? w.h : -1, b: B && !bossLost ? 1 : 0, tw });
-    t0 = Date.now(); food = []; pu = []; refill(); if (B) boss = newBoss();
-    for (const p of players.values()) { const [x, y] = spawn(); Object.assign(p, { x, y, m: 20, ds: 0, k: 0, inv: 0, dmg: 0, li: 0, sh: 0, hs: 0, mg: 0, vx: 0, vy: 0, cb: 0 }); }
+    else if (IT) { let h = 0; for (const p of players.values()) if (p.team === 1) h++; tw = h > 0 ? 1 : 2; }   // заражение: 1 — выжившие, 2 — зараза
+    for (const p of players.values()) send(p.ws, { t: 'r', w: TM ? (tw === 1 ? 355 : 215) : IT ? (tw === 1 ? 190 : 110) : w ? w.h : -1, b: B && !bossLost ? 1 : 0, tw, win: (TM || IT) && p.team === tw ? 1 : 0 });
+    t0 = Date.now(); food = []; pu = []; mz = []; mut = pickMut(); refill(); if (B) boss = newBoss();
+    for (const p of players.values()) { const [x, y] = spawn(); Object.assign(p, { x, y, m: 20, ds: 0, k: 0, inv: 0, dmg: 0, li: 0, sh: 0, hs: 0, mg: 0, vx: 0, vy: 0, cb: 0, team: IT ? 1 : p.team }); }
   }
   function phase2(now) {   // ФАЗА 2 (HP ≤ 30%): новая картинка, лазеры, бомбы-мишени, ударная волна
     boss.ph = 2; boss.r = 100; boss.bk = Math.floor(Math.random() * 3); boss.stun = now + 1400; boss.wu = 0; boss.ds = 0; boss.cd = now + 3500;
@@ -243,14 +254,14 @@ function Room(mode, code) {   // mode: ffa | boss | team; code — приват�
   function tick() {
     const now = Date.now(), dt = Math.min(0.1, (now - lastT) / 1000); lastT = now;
     if (!hum()) { t0 = now; if (B) boss = newBoss(); return; }   // пустую комнату не считаем
-    if ((now - t0) / 1000 > ROUND) endRound(false);
+    if ((now - t0) / 1000 > RT) endRound(false);
     const Z = zoneR(now);
     while (players.size < NB) mk(BN[nid % BN.length], null, true, botSkin(), randCs());
     for (const p of players.values()) {
       if (p.bot) ai(p);
       if (p.want && now >= p.cd && p.m > 14) { p.ds = now + 300; p.cd = now + 1200; p.m *= 0.94; p.hit = 0; }
       p.want = 0;
-      const sp = 300 * Math.pow(p.m, -0.15) * (now < p.ds ? 2.6 : 1) * (now < p.hs ? 1.45 : 1);   // скорость считает только сервер
+      const sp = 300 * Math.pow(p.m, -0.15) * (now < p.ds ? 2.6 : 1) * (now < p.hs ? 1.45 : 1) * (mut === 3 ? 1.35 : 1) * (IT && p.team === 2 ? 1.12 : 1);   // скорость считает только сервер
       p.x += (Math.cos(p.a) * sp + p.vx) * dt; p.y += (Math.sin(p.a) * sp + p.vy) * dt;
       const kd = Math.exp(-6 * dt); p.vx *= kd; p.vy *= kd;   // отбрасывание затухает плавно
       const d = Math.hypot(p.x, p.y);
@@ -258,7 +269,14 @@ function Room(mode, code) {   // mode: ffa | boss | team; code — приват�
       if (Math.min(d, R0) > Z) p.m -= (2 + p.m * 0.05) * dt;   // у стены, пока зона не сузилась, масса не тает
       const r = rad(p.m) + 3 + (now < p.mg ? 160 : 0);   // магнит
       for (let i = food.length - 1; i >= 0; i--) { const f = food[i];
-        if (Math.abs(f.x - p.x) < r && Math.abs(f.y - p.y) < r && Math.hypot(f.x - p.x, f.y - p.y) < r) { p.m += f.v; food[i] = food[food.length - 1]; food.pop(); } }
+        if (Math.abs(f.x - p.x) < r && Math.abs(f.y - p.y) < r && Math.hypot(f.x - p.x, f.y - p.y) < r) { p.m += f.v * (mut === 4 ? 2 : 1); food[i] = food[food.length - 1]; food.pop(); } }
+    }
+    // мутатор ☄️: метеориты с предупреждением (как бомбы босса)
+    if (mut === 2) {
+      if (now >= mn && mz.length < 6) { mn = now + 1800; const hs = [...players.values()].filter(q => !q.bot), t2 = Math.random() < .5 && hs.length ? hs[Math.random() * hs.length | 0] : null, [x, y] = t2 ? [t2.x + rnd(-80, 80), t2.y + rnd(-80, 80)] : spawnPt(Z * .95); mz.push({ x: x | 0, y: y | 0, t: now + 1300 }); }
+      for (let i = mz.length - 1; i >= 0; i--) { const o = mz[i]; if (now < o.t) continue; mz.splice(i, 1);
+        for (const p of players.values()) if (now >= p.ds && now >= p.sh && Math.hypot(p.x - o.x, p.y - o.y) < 110 + rad(p.m) * 0.5) { p.m *= 0.75; send(p.ws, { t: 'lh' }); }
+        for (const q of players.values()) send(q.ws, { t: 'bm', x: o.x, y: o.y }); }
     }
     // бонусы на карте: 🛡 щит · ⚡ ускорение · 🧲 магнит · 💎 джекпот массы
     if (now >= pn && pu.length < 6) { const [x, y] = spawnPt(Z * .9); pu.push({ id: puid++, x: x | 0, y: y | 0, k: Math.floor(Math.random() * 4), t: now + 30000 }); pn = now + 5000; }
@@ -272,20 +290,30 @@ function Room(mode, code) {   // mode: ffa | boss | team; code — приват�
       const a = arr[i], b = arr[j]; if (!players.has(a.id) || !players.has(b.id)) continue;
       if (TM && a.team === b.team) continue;   // свои не едят своих
       if (Math.hypot(a.x - b.x, a.y - b.y) > Math.max(rad(a.m), rad(b.m)) * 0.9) continue;
+      if (IT) {   // заражение: касание заражённого превращает здорового (щит защищает), никого не едят
+        if (a.team !== b.team) { const h = a.team === 1 ? a : b, f = h === a ? b : a; if (now >= h.sh) { h.team = 2; f.k++; send(h.ws, { t: 'inf', me: 1 }); send(f.ws, { t: 'inf', me: 0 }); } }
+        continue;
+      }
       const pa = a.m * (now < a.ds ? 1.4 : 1), pb = b.m * (now < b.ds ? 1.4 : 1);
       if (pa > pb * 1.2) { if (now >= b.sh) kill(b, a); } else if (pb > pa * 1.2) { if (now >= a.sh) kill(a, b); }   // щит не даёт съесть
+    }
+    if (IT) {   // первый заражённый через 3 секунды; все заражены — раунд окончен
+      let nh = 0, ni = 0; for (const p of players.values()) p.team === 1 ? nh++ : ni++;
+      if (!ni && players.size >= 2 && now - t0 > 3000) { const l = [...players.values()], hs = l.filter(q => !q.bot), pool = hs.length ? hs : l, c = pool[Math.random() * pool.length | 0]; c.team = 2; send(c.ws, { t: 'inf', me: 1 }); }
+      else if (!nh && ni && now - t0 > 3000) endRound(false);
     }
     if (boss) tickBoss(now, dt, arr.filter(p => players.has(p.id)));
     refill();
     if ((++tn & 1) === 0) snap(now);   // снапшот ровно по тику симуляции: 20 Гц, метка времени = момент расчёта
   }
   function snap(now = Date.now()) {
-    const tl = Math.max(0, ROUND - (now - t0) / 1000) | 0, Z = zoneR(now) | 0;
+    const tl = Math.max(0, RT - (now - t0) / 1000) | 0, Z = zoneR(now) | 0;
     const all = [...players.values()].sort((a, b) => b.m - a.m);
     const lb = all.slice(0, 5).map(p => [p.id, p.h, p.m | 0, p.n]);
     const bb = boss ? [boss.x | 0, boss.y | 0, boss.r, +Math.max(0, boss.hp / boss.max).toFixed(3), now < boss.wu ? 1 : 0, now < boss.ds ? 1 : 0, now - boss.sa < 600 ? 1 : 0, boss.dead ? now - boss.dead : -1, boss.ph, boss.bk, boss.lk, +boss.la.toFixed(3)] : undefined;
-    const bo = boss && boss.ph === 2 ? boss.bombs.map(b => [b.x | 0, b.y | 0, b.t - now]) : undefined;
+    const bo = boss && boss.ph === 2 ? boss.bombs.map(b => [b.x | 0, b.y | 0, b.t - now]) : mut === 2 && mz.length ? mz.map(o => [o.x, o.y, o.t - now]) : undefined;
     let tt; if (TM) { tt = [0, 0]; for (const q of all) tt[q.team - 1] += q.m | 0; }
+    else if (IT) { tt = [0, 0]; for (const q of all) tt[q.team === 1 ? 0 : 1]++; }   // здоровые : заражённые
     for (const p of all) { if (p.bot || !p.ws || p.ws.readyState !== 1 || p.ws.bufferedAmount > 24000) continue; // очередь больше ~5 снапшотов: пропускаем, чтобы задержка не росла
       const ps = [], fs = [], sk = {}, need = new Set(lb.map(r => r[0]));
       for (const q of all) if (Math.abs(q.x - p.x) < 1300 && Math.abs(q.y - p.y) < 1300) {   // радиус больше экрана: объекты не «выскакивают» на краю
@@ -294,20 +322,20 @@ function Room(mode, code) {   // mode: ffa | boss | team; code — приват�
       if (wf) for (const f of food) if (Math.abs(f.x - p.x) < 1100 && Math.abs(f.y - p.y) < 1100) fs.push([f.x, f.y, f.v]);
       const pw = pu.filter(u => Math.abs(u.x - p.x) < 1100 && Math.abs(u.y - p.y) < 1100).map(u => [u.x, u.y, u.k]);
       for (const id of need) { const q = players.get(id); if (q && q.sk && !p.ws.known.has(id)) { sk[id] = q.sk; p.ws.known.add(id); } }
-      send(p.ws, { t: 's', id: p.id, p: ps, f: wf ? fs : undefined, tt, lb, sk, b: bb, bo, pw, ts: now, z: Z, tl, cd: Math.max(0, p.cd - now), k: p.k, rk: all.indexOf(p) + 1 });
+      send(p.ws, { t: 's', id: p.id, p: ps, f: wf ? fs : undefined, tt, mu: mut, lb, sk, b: bb, bo, pw, ts: now, z: Z, tl, cd: Math.max(0, p.cd - now), k: p.k, rk: all.indexOf(p) + 1 });
     }
   }
-  const api = { players, tick, snap, hum, mode: B ? 'b' : TM ? 't' : 'f', code: code || '',
+  const api = { players, tick, snap, hum, mode: B ? 'b' : TM ? 't' : IT ? 'i' : 'f', code: code || '',
     join(ws, name, sk, cs, tm) { ws.known = new Set(); ws.room = api; ws.mini = false; ws.nf = true; ws.p = mk(name, ws, 0, sk, cs, tm); mark(ws.uid); send(ws, { t: 'w', R: R0, g: mode, rc: code || '', tm: ws.p.team }); } };
   return api;
 }
-const rooms = { f: Room('ffa'), b: Room('boss'), t: Room('team') };
+const rooms = { f: Room('ffa'), b: Room('boss'), t: Room('team'), i: Room('tag') };
 // приватные комнаты друзей: код из 4 символов, исчезают через 30 секунд после ухода последнего игрока
 const AL = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', priv = new Map();
-const totalHum = () => rooms.f.hum() + rooms.b.hum() + rooms.t.hum() + [...priv.values()].reduce((n, r) => n + r.hum(), 0);
+const totalHum = () => rooms.f.hum() + rooms.b.hum() + rooms.t.hum() + rooms.i.hum() + [...priv.values()].reduce((n, r) => n + r.hum(), 0);
 function makePrivate(g) {
   if (priv.size >= 60) return null; let c; do { c = Array.from({ length: 4 }, () => AL[Math.random() * AL.length | 0]).join(''); } while (priv.has(c));
-  const r = Room(g === 'b' ? 'boss' : g === 't' ? 'team' : 'ffa', c); r.timer = setInterval(safe(r.tick), 1000 / TICK); r.empty = 0; priv.set(c, r); return r;
+  const r = Room(g === 'b' ? 'boss' : g === 't' ? 'team' : g === 'i' ? 'tag' : 'ffa', c); r.timer = setInterval(safe(r.tick), 1000 / TICK); r.empty = 0; priv.set(c, r); return r;
 }
 setInterval(() => { for (const [c, r] of priv) { r.empty = r.hum() ? 0 : r.empty + 10; if (r.empty >= 30) { clearInterval(r.timer); priv.delete(c); } } }, 10000);
 
@@ -326,7 +354,7 @@ wss.on('connection', ws => {
       if (ws.uid) { const u = known.get(ws.uid); if (u && name) u.n = name; }
       let room;
       if (typeof m.rc === 'string' && m.rc) { room = m.rc === 'NEW' ? makePrivate(m.g) : priv.get(m.rc.toUpperCase().slice(0, 4)); if (!room) return send(ws, { t: 'norm' }); }
-      else room = m.g === 'b' ? rooms.b : m.g === 't' ? rooms.t : rooms.f;
+      else room = m.g === 'b' ? rooms.b : m.g === 't' ? rooms.t : m.g === 'i' ? rooms.i : rooms.f;
       room.join(ws, name, okSkin(m.s), okCs(m.c), m.tm | 0);
     } else if (m.t === 'i' && ws.p) { if (Number.isFinite(m.a)) ws.p.a = m.a; if (m.d) ws.p.want = 1; }
     else if (m.t === 'e' && ws.p) { const n = m.e | 0, p = ws.p, now = Date.now(); if (n >= 1 && n <= 4 && now >= p.et) { p.em = n; p.ee = now + 2000; p.et = now + 1200; } }   // эмоции
@@ -364,4 +392,4 @@ const NEED = ['public/index.html', 'public/style.css', 'public/game.js', 'public
   .concat(Array.from({ length: NSND }, (_, i) => `public/a/s${i + 1}.mp3`), []);
 const miss = NEED.filter(f => !fs.existsSync(path.join(__dirname, f)));
 console.log(miss.length ? 'MISSING FILES: ' + miss.join(', ') : 'assets ok', '| bot skins:', Object.values(BSK).flat().length, '| tracks:', listTracks().length);
-srv.listen(PORT, () => console.log('Neon Pulse v11 on :' + PORT));
+srv.listen(PORT, () => console.log('Neon Pulse v12 on :' + PORT));
